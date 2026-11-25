@@ -28,6 +28,13 @@ from .serializers import (
 
 GATEWAY_UNCONFIGURED = 'Complaints gateway is not configured.'
 
+# The CMS marks individual (resident/app) complaints with 'app'. Anything
+# logged by a ward councillor through ECoP is a Cluster complaint, which the
+# schema spells 'councillor'.
+CLUSTER_CHANNEL = 'councillor'
+INDIVIDUAL_CHANNEL = 'app'
+
+
 
 def _profile_for(request):
     """The caller's profile, always re-read so a stale ward is never used."""
@@ -102,11 +109,18 @@ class ComplaintViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # Column names and value spellings mirror the live Supabase schema:
-        # status defaults to 'submitted', priority is normal|urgent, and
-        # received_via is constrained to website|app|phone|whatsapp by
-        # complaints_received_via_check. The portal runs in a browser, so
-        # 'website' is the honest value.
+        # Column names and value spellings mirror the live Supabase schema.
+        #
+        # `received_via` is constrained by complaints_received_via_check to
+        # exactly: app | website | phone | whatsapp | councillor. That last
+        # value is the Individual / Cluster discriminator:
+        #
+        #   Individual — resident logs it themselves in the CMS app  → 'app'
+        #   Cluster    — ward councillor logs it here (ECoP)           → 'councillor'
+        #
+        # Everything created through this endpoint is by definition a Cluster
+        # complaint, so the channel is stamped server-side rather than offered
+        # as a choice the councillor could get wrong.
         #
         # Attribution: `user_id` and `logged_by` are both uuid columns, and
         # `user_id` is a FK to Supabase's own `profiles.id`. A portal user has
@@ -122,11 +136,16 @@ class ComplaintViewSet(viewsets.ViewSet):
             'caller_name': reporter_name(request.user),
             'priority': data['priority'],
             'status': 'submitted',
-            'received_via': 'website',
+            'received_via': CLUSTER_CHANNEL,
         }
         for optional in ('issue_type', 'assigned_department'):
             if data.get(optional):
                 fields[optional] = data[optional]
+
+        # The councillor's own cell number is the best "reach me" detail the
+        # portal holds; the CMS shows it as the complaint's contact number.
+        if profile.cell_number:
+            fields['caller_phone'] = profile.cell_number
 
         complaint, error = create_complaint(fields)
         if error:

@@ -279,10 +279,27 @@ class ComplaintCreateEndpointTests(APITestCase):
         fields = create.call_args.args[0]
         self.assertEqual(fields['ward_number'], '12')
         self.assertEqual(fields['status'], 'submitted')
-        # complaints_received_via_check allows website|app|phone|whatsapp
-        self.assertEqual(fields['received_via'], 'website')
+        # complaints_received_via_check allows app|website|phone|whatsapp|
+        # councillor; ECoP always writes the Cluster marker.
+        self.assertEqual(fields['received_via'], 'councillor')
         self.assertEqual(fields['category'], 'Water')
         self.assertEqual(fields['location_address'], '12 Kromdraai Road')
+
+    def test_cluster_channel_marks_councillor_complaints(self):
+        """`app` is a resident's Individual complaint; everything from ECoP
+        must be distinguishable from it."""
+        with mock.patch('complaints.views.create_complaint') as create:
+            create.return_value = ({'id': 1}, None)
+            self.client.post('/api/complaints/', {
+                'title': 'Burst pipe',
+                'description': 'Water',
+                'category': 'Water',
+                'location_address': '12 Kromdraai Road',
+            }, format='json')
+
+        fields = create.call_args.args[0]
+        self.assertEqual(fields['received_via'], 'councillor')
+        self.assertNotEqual(fields['received_via'], 'app')
 
     def test_reporter_is_recorded_in_a_text_column(self):
         """`user_id` and `logged_by` are uuids owned by Supabase auth, so the
