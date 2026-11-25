@@ -9,6 +9,9 @@ All filtering happens server-side; the browser never sees the service key
 nor another councillor's ward.
 """
 
+import logging
+from uuid import uuid4
+
 from django.conf import settings
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -19,7 +22,7 @@ from accounts.permissions import PasswordChangeRequired
 
 from .client import (
     create_complaint, escalate_complaint, fetch_complaints_for_ward,
-    fetch_replies_for_complaint,
+    fetch_replies_for_complaint, upload_complaint_image,
 )
 from .serializers import (
     ComplaintCreateSerializer, ComplaintEscalateSerializer,
@@ -34,12 +37,26 @@ GATEWAY_UNCONFIGURED = 'Complaints gateway is not configured.'
 CLUSTER_CHANNEL = 'councillor'
 INDIVIDUAL_CHANNEL = 'app'
 
+logger = logging.getLogger(__name__)
 
 
 def _profile_for(request):
     """The caller's profile, always re-read so a stale ward is never used."""
     UserProfile.objects.get_or_create(user=request.user)
     return UserProfile.objects.get(user=request.user)
+
+
+def _image_path(profile, filename):
+    """Storage key for a complaint photo: ward-scoped and collision-safe.
+
+    Uses the upload name's extension only — a user-supplied basename never
+    reaches storage, so there is no traversal and no chance of overwriting
+    another complaint's evidence.
+    """
+    suffix = (filename or '').rsplit('.', 1)[-1].lower()[:4]
+    if suffix not in ('jpg', 'jpeg', 'png', 'webp'):
+        suffix = 'jpg'
+    return f'ward-{profile.ward}/{uuid4().hex}.{suffix}'
 
 
 def reporter_name(user):
@@ -146,6 +163,37 @@ class ComplaintViewSet(viewsets.ViewSet):
         # portal holds; the CMS shows it as the complaint's contact number.
         if profile.cell_number:
             fields['caller_phone'] = profile.cell_number
+
+        for coordinate in ('latitude', 'longitude'):
+            if data.get(coordinate) is not None:
+                fields[coordinate] = data[coordinate]
+
+        # Evidence: the photo is stored *before* the complaint row, so a
+        # failed upload leaves no row pointing at an image that does not
+        # exist. Pillow has already validated the bytes as an image.
+        photo = data.get('photo')
+        if photo is not None:
+            try:
+                image_url = upload_complaint_image(
+                    _image_path(profile, photo.name),
+                    photo.content_type or 'image/jpeg',
+                    photo.read(),
+                )
+            except ValueError as exc:
+                return Response({'detail': str(exc)},
+                                status=status.HTTP_400_BAD_REQUEST)
+            except Exception as exc:  # storage outage must not 500
+                logger.error('Complaint photo upload failed: %s', exc)
+                return Response(
+                    {'detail': 'Could not store the photo right now.'},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+            if image_url is None:
+                return Response(
+                    {'detail': GATEWAY_UNCONFIGURED},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            fields['image_url'] = image_url
 
         complaint, error = create_complaint(fields)
         if error:

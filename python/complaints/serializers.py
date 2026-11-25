@@ -41,6 +41,13 @@ class ComplaintCreateSerializer(serializers.Serializer):
     priority = serializers.ChoiceField(
         choices=['normal', 'urgent'], required=False, default='normal',
     )
+    # Evidence. Both are optional: the CMS holds them as NULL for complaints
+    # logged without a photo or pin, so their absence is normal.
+    photo = serializers.ImageField(required=False, allow_null=True)
+    latitude = serializers.FloatField(
+        required=False, allow_null=True, min_value=-90, max_value=90)
+    longitude = serializers.FloatField(
+        required=False, allow_null=True, min_value=-180, max_value=180)
 
     def validate_title(self, value):
         value = value.strip()

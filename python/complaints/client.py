@@ -64,6 +64,59 @@ def _supabase_config():
     return f'{url}/rest/v1', headers
 
 
+# ── Storage (photo + pin) ────────────────────────────────────────────────
+# `complaint-images` exists, is public, and already accepts uploads — probed
+# against the live bucket before this was written. Photos therefore live in
+# Supabase Storage, not Django media, because the CMS that consumes the
+# complaint never sees this filesystem.
+COMPLAINT_IMAGE_BUCKET = 'complaint-images'
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+# Kept to formats Pillow opens by default: ImageField validates the bytes
+# before we ever reach this code, so a type we cannot open would fail there.
+PHOTO_CONTENT_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
+
+
+def _storage_base():
+    """(origin, headers) for Storage REST calls, or None if unconfigured."""
+    config = _supabase_config()
+    if config is None:
+        return None
+    rest_url, headers = config
+    return rest_url.removesuffix('/rest/v1'), headers
+
+
+def upload_complaint_image(path, content_type, payload):
+    """Store a photo and return its public URL.
+
+    Returns ``None`` when the gateway is not configured; raises ValueError
+    when the caller handed us something that must not be stored, so the view
+    can answer 400 rather than 502.
+    """
+    if content_type not in PHOTO_CONTENT_TYPES:
+        raise ValueError(
+            'Photo must be a JPEG, PNG, WebP or HEIC image.')
+    if len(payload) > MAX_PHOTO_BYTES:
+        raise ValueError('Photo must be 5 MB or smaller.')
+    if not payload:
+        raise ValueError('Photo is empty.')
+
+    base = _storage_base()
+    if base is None:
+        return None
+    origin, headers = base
+
+    response = requests.post(
+        f'{origin}/storage/v1/object/{COMPLAINT_IMAGE_BUCKET}/{path}',
+        headers={**headers, 'Content-Type': content_type,
+                 'x-upsert': 'true'},
+        data=payload,
+        timeout=30,
+    )
+    response.raise_for_status()
+    return (f'{origin}/storage/v1/object/public/'
+            f'{COMPLAINT_IMAGE_BUCKET}/{path}')
+
+
 def fetch_complaints_for_ward(ward, *, limit=100):
     """Return complaints for *ward* (int), newest first.
 

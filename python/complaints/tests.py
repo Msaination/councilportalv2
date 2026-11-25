@@ -3,7 +3,9 @@
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from accounts.models import UserProfile
@@ -300,6 +302,100 @@ class ComplaintCreateEndpointTests(APITestCase):
         fields = create.call_args.args[0]
         self.assertEqual(fields['received_via'], 'councillor')
         self.assertNotEqual(fields['received_via'], 'app')
+
+    # ── Evidence: photo + pin ───────────────────────────────────────
+
+    def _payload(self, **extra):
+        payload = {
+            'title': 'Burst pipe',
+            'description': 'Water',
+            'category': 'Water',
+            'location_address': '12 Kromdraai Road',
+        }
+        payload.update(extra)
+        return payload
+
+    @staticmethod
+    def _tiny_png():
+        import io
+        buffer = io.BytesIO()
+        Image.new('RGB', (8, 8), 'red').save(buffer, format='PNG')
+        buffer.seek(0)
+        return SimpleUploadedFile('evidence.png', buffer.getvalue(),
+                                  content_type='image/png')
+
+    def test_pin_is_stored_as_coordinates(self):
+        with mock.patch('complaints.views.create_complaint') as create:
+            create.return_value = ({'id': 1}, None)
+            response = self.client.post('/api/complaints/', {
+                **self._payload(), 'latitude': -25.907007, 'longitude': 29.270454,
+            }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        fields = create.call_args.args[0]
+        self.assertEqual(fields['latitude'], -25.907007)
+        self.assertEqual(fields['longitude'], 29.270454)
+
+    def test_coordinates_absent_stay_null(self):
+        """A complaint logged without a pin must not invent a location."""
+        with mock.patch('complaints.views.create_complaint') as create:
+            create.return_value = ({'id': 1}, None)
+            self.client.post('/api/complaints/', self._payload(), format='json')
+
+        fields = create.call_args.args[0]
+        self.assertNotIn('latitude', fields)
+        self.assertNotIn('longitude', fields)
+
+    def test_photo_upload_stores_image_url(self):
+        with mock.patch('complaints.views.create_complaint') as create, \
+                mock.patch('complaints.views.upload_complaint_image') as upload:
+            upload.return_value = 'https://cdn.example/evidence.png'
+            create.return_value = ({'id': 1}, None)
+            response = self.client.post(
+                '/api/complaints/',
+                {**self._payload(), 'photo': self._tiny_png()},
+                format='multipart',
+            )
+
+        self.assertEqual(response.status_code, 201)
+        fields = create.call_args.args[0]
+        self.assertEqual(fields['image_url'], 'https://cdn.example/evidence.png')
+        upload.assert_called_once()
+        # Path is ward-scoped, keyed by a uuid — never the client's filename.
+        stored_path = upload.call_args.args[0]
+        self.assertTrue(stored_path.startswith('ward-12/'))
+        self.assertTrue(stored_path.endswith('.png'))
+        self.assertNotIn('evidence', stored_path)
+
+    def test_rejected_photo_creates_no_complaint(self):
+        """Storage must happen before the row: a bad photo must not leave a
+        complaint pointing at an image that was never stored."""
+        with mock.patch('complaints.views.create_complaint') as create, \
+                mock.patch('complaints.views.upload_complaint_image') as upload:
+            upload.return_value = 'https://cdn.example/x.png'
+            response = self.client.post(
+                '/api/complaints/',
+                {**self._payload(),
+                 'photo': SimpleUploadedFile('notes.txt', b'not an image',
+                                             content_type='text/plain')},
+                format='multipart',
+            )
+
+        self.assertEqual(response.status_code, 400)
+        create.assert_not_called()
+
+    def test_storage_outage_is_502_and_creates_nothing(self):
+        with mock.patch('complaints.views.create_complaint') as create, \
+                mock.patch('complaints.views.upload_complaint_image') as upload:
+            upload.side_effect = RuntimeError('storage down')
+            response = self.client.post(
+                '/api/complaints/',
+                {**self._payload(), 'photo': self._tiny_png()},
+                format='multipart',
+            )
+
+        self.assertEqual(response.status_code, 502)
+        create.assert_not_called()
 
     def test_reporter_is_recorded_in_a_text_column(self):
         """`user_id` and `logged_by` are uuids owned by Supabase auth, so the
