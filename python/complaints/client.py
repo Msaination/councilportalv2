@@ -118,10 +118,16 @@ def upload_complaint_image(path, content_type, payload):
 
 
 def fetch_complaints_for_ward(ward, *, limit=100):
-    """Return complaints for *ward* (int), newest first.
+    """Return ``(rows, total)`` for *ward*, newest first.
 
-    Returns [] and logs on any failure — a down CMS must never break the
-    portal (same best-effort policy as Authentik provisioning).
+    ``rows`` is capped at *limit*, but ``total`` is the real row count from
+    PostgREST's Content-Range header, so the UI can tell the difference
+    between "this ward has 8 complaints" and "this ward has 400 and you are
+    looking at the newest 100". ``total`` is None when the header is absent.
+
+    Returns ``(None, None)`` when the gateway is not configured and
+    ``(None, None)`` on failure — a down CMS must never break the portal
+    (same best-effort policy as Authentik provisioning).
     """
     config = _supabase_config()
     if config is None:
@@ -130,16 +136,16 @@ def fetch_complaints_for_ward(ward, *, limit=100):
             'SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) '
             'not configured.',
         )
-        return None  # None = not configured (distinct from "no rows")
+        return None, None  # None = not configured (distinct from "no rows")
 
     if not ward:
-        return []
+        return [], 0
 
     rest_url, headers = config
     try:
         response = requests.get(
             f'{rest_url}/{COMPLAINTS_TABLE}',
-            headers=headers,
+            headers={**headers, 'Prefer': 'count=exact'},
             params={
                 # ward_number is text containing the bare ward number.
                 'ward_number': f'eq.{ward}',
@@ -150,9 +156,24 @@ def fetch_complaints_for_ward(ward, *, limit=100):
             timeout=10,
         )
         response.raise_for_status()
-        return response.json()
+        return response.json(), _total_from_content_range(response)
     except (requests.RequestException, ValueError) as exc:
         logger.error('Supabase complaints query failed (ward=%s): %s', ward, exc)
+        return None, None
+
+
+def _total_from_content_range(response):
+    """Total matching rows from a PostgREST ``Content-Range: 0-99/412`` header."""
+    headers = getattr(response, 'headers', None) or {}
+    content_range = headers.get('Content-Range', '')
+    if not isinstance(content_range, str):
+        return None
+    _, _, total = content_range.partition('/')
+    try:
+        return int(total)
+    except ValueError:
+        # PostgREST sends "*/412" only when it declines to count; anything
+        # else malformed is equally untrustworthy.
         return None
 
 

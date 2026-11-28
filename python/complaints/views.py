@@ -97,7 +97,7 @@ class ComplaintViewSet(viewsets.ViewSet):
                 status=status.HTTP_200_OK,
             )
 
-        complaints = fetch_complaints_for_ward(profile.ward)
+        complaints, total = fetch_complaints_for_ward(profile.ward)
         if complaints is None:
             return Response(
                 {'detail': 'Complaint system is unreachable right now.'},
@@ -107,7 +107,11 @@ class ComplaintViewSet(viewsets.ViewSet):
         active_team = get_active_team(request.user)
         return Response({
             'ward': profile.ward,
+            # `count` is what came back; `total` is every matching row in the
+            # CMS. They differ once a ward exceeds the page limit, and the
+            # analytics panel must not present a truncated set as the truth.
             'count': len(complaints),
+            'total': total if total is not None else len(complaints),
             'results': complaints,
             'team': ({'id': active_team.id, 'name': active_team.name}
                      if active_team else None),

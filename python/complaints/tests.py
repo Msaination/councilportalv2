@@ -44,7 +44,7 @@ class SupabaseClientTests(APITestCase):
         get.return_value = response
 
         from .client import fetch_complaints_for_ward
-        rows = fetch_complaints_for_ward(12)
+        rows, _total = fetch_complaints_for_ward(12)
 
         self.assertEqual(len(rows), 1)
         params = get.call_args.kwargs['params']
@@ -55,6 +55,35 @@ class SupabaseClientTests(APITestCase):
         self.assertIn('issue_type', params['select'])
         self.assertEqual(params['order'], 'created_at.desc')
         self.assertIn('Authorization', headers)
+        self.assertEqual(headers['Prefer'], 'count=exact')
+
+    @mock.patch('complaints.client.requests.get')
+    def test_total_comes_from_content_range(self, get):
+        """A capped page must still report how many rows really match."""
+        response = mock.Mock()
+        response.raise_for_status.return_value = None
+        response.headers = {'Content-Range': '0-99/412'}
+        response.json.return_value = [{'id': i} for i in range(100)]
+        get.return_value = response
+
+        from .client import fetch_complaints_for_ward
+        rows, total = fetch_complaints_for_ward(12)
+
+        self.assertEqual(len(rows), 100)
+        self.assertEqual(total, 412)
+
+    @mock.patch('complaints.client.requests.get')
+    def test_total_is_none_without_content_range(self, get):
+        response = mock.Mock()
+        response.raise_for_status.return_value = None
+        response.headers = {}
+        response.json.return_value = [{'id': 1}]
+        get.return_value = response
+
+        from .client import fetch_complaints_for_ward
+        _rows, total = fetch_complaints_for_ward(12)
+
+        self.assertIsNone(total)
 
     @override_settings(SUPABASE_SERVICE_ROLE_KEY='sb_secret_test-key')
     @mock.patch('complaints.client.requests.get')
@@ -74,7 +103,9 @@ class SupabaseClientTests(APITestCase):
     @override_settings(SUPABASE_SERVICE_ROLE_KEY='')
     def test_unconfigured_returns_none(self):
         from .client import fetch_complaints_for_ward
-        self.assertIsNone(fetch_complaints_for_ward(12))
+        rows, total = fetch_complaints_for_ward(12)
+        self.assertIsNone(rows)
+        self.assertIsNone(total)
 
 
 @override_settings(
@@ -105,10 +136,10 @@ class ComplaintsGatewayTests(APITestCase):
 
     @mock.patch('complaints.views.fetch_complaints_for_ward')
     def test_ward_councillor_receives_own_complaints(self, fetch):
-        fetch.return_value = [
+        fetch.return_value = ([
             {'id': 1, 'ward': '12', 'status': 'Received'},
             {'id': 2, 'ward': '12', 'status': 'In Progress'},
-        ]
+        ], 2)
         user = make_user('councillor', ward=12)
         self.client.force_authenticate(user)
         response = self.client.get('/api/complaints/')
@@ -120,6 +151,18 @@ class ComplaintsGatewayTests(APITestCase):
         fetch.assert_called_once_with(12)
 
     @mock.patch('complaints.views.fetch_complaints_for_ward')
+    def test_total_reports_rows_beyond_the_page(self, fetch):
+        """`count` is the page; `total` is the real figure. The analytics
+        panel relies on the difference to avoid describing a truncated set."""
+        fetch.return_value = ([{'id': i} for i in range(100)], 412)
+        user = make_user('councillor', ward=12)
+        self.client.force_authenticate(user)
+        response = self.client.get('/api/complaints/')
+
+        self.assertEqual(response.data['count'], 100)
+        self.assertEqual(response.data['total'], 412)
+
+    @mock.patch('complaints.views.fetch_complaints_for_ward')
     def test_ward_is_reread_on_every_request(self, fetch):
         """A ward changed mid-session must take effect immediately.
 
@@ -127,7 +170,7 @@ class ComplaintsGatewayTests(APITestCase):
         longer by the auth layer), so the view re-reads the profile instead
         of trusting `request.user.profile`.
         """
-        fetch.return_value = []
+        fetch.return_value = ([], 0)
         user = make_user('councillor', ward=5)
         self.client.force_authenticate(user)
 
@@ -143,7 +186,7 @@ class ComplaintsGatewayTests(APITestCase):
 
     @mock.patch('complaints.views.fetch_complaints_for_ward')
     def test_cms_outage_is_502_not_a_crash(self, fetch):
-        fetch.return_value = None
+        fetch.return_value = (None, None)
         user = make_user('councillor', ward=7)
         self.client.force_authenticate(user)
         response = self.client.get('/api/complaints/')
@@ -154,7 +197,7 @@ class ComplaintsGatewayTests(APITestCase):
         user = make_user('councillor', ward=12)
         self.client.force_authenticate(user)
         with mock.patch('complaints.views.fetch_complaints_for_ward',
-                        return_value=[]):
+                        return_value=([], 0)):
             response = self.client.get('/api/complaints/')
         self.assertNotIn(b'service-role-test-key', response.content)
 
