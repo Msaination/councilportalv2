@@ -203,6 +203,91 @@ class CommitteeFolderIsolationTests(PortalTestCase):
         self.assertEqual(row['total_file_count'], 0)
 
 
+class SectionFolderAclTests(PortalTestCase):
+    """Fine-grained ACL on subfolders — SECTION 79 against SECTION 80.
+
+    A subfolder inherits the committee of the folder around it, but a
+    subfolder that names its own team replaces that inheritance instead of
+    adding to it. That is what makes a single branch reassignable: giving
+    SECTION 79 / Handover to SECTION 80 must take it away from SECTION 79
+    while leaving the rest of SECTION 79 intact.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.section_79 = Team.objects.create(name='SECTION 79')
+        self.section_80 = Team.objects.create(name='SECTION 80')
+
+        self.member_79 = make_user('member79')
+        Membership.objects.create(team=self.section_79, user=self.member_79)
+        self.member_80 = make_user('member80')
+        Membership.objects.create(team=self.section_80, user=self.member_80)
+
+        self.root = Category.objects.create(
+            title='SECTION 79', slug='section-79', team=self.section_79)
+        self.services = Category.objects.create(
+            title='Technical Services', slug='technical-services',
+            parent=self.root)
+        self.handover = Category.objects.create(
+            title='Handover', slug='handover',
+            parent=self.root, team=self.section_80)
+
+    def test_subfolder_without_a_team_inherits_the_section(self):
+        self.assertIsNone(self.services.team_id)
+        self.assertTrue(self.services.can_view(self.member_79))
+        self.assertFalse(self.services.can_view(self.member_80))
+
+    def test_subfolder_with_its_own_team_leaves_the_parent_section(self):
+        self.assertTrue(self.handover.can_view(self.member_80))
+        self.assertFalse(self.handover.can_view(self.member_79))
+
+    def test_reassigning_a_branch_leaves_the_root_alone(self):
+        self.assertTrue(self.root.can_view(self.member_79))
+        self.assertFalse(self.root.can_view(self.member_80))
+
+    def test_file_in_a_reassigned_branch_follows_the_branch(self):
+        document = self.make_file(self.handover, 'handover-pack')
+        self.assertTrue(document.can_view(self.member_80))
+        self.assertFalse(document.can_view(self.member_79))
+
+    def test_group_restriction_narrows_a_subfolder_and_keeps_its_committee(self):
+        """A group allowlist stacks on top of the inherited committee."""
+        self.services.access_groups.add(self.council_group)
+
+        # Member of SECTION 79 but not of the named group: denied.
+        self.assertFalse(self.services.can_view(self.member_79))
+        self.member_79.groups.add(self.council_group)
+        self.assertTrue(self.services.can_view(self.member_79))
+        # In the group but not in the committee: still denied.
+        self.member_80.groups.add(self.council_group)
+        self.assertFalse(self.services.can_view(self.member_80))
+
+    def test_group_restriction_on_a_parent_covers_its_children(self):
+        self.root.access_groups.add(self.council_group)
+        self.assertFalse(self.services.can_view(self.member_79))
+        self.member_79.groups.add(self.council_group)
+        self.assertTrue(self.services.can_view(self.member_79))
+
+    def test_locked_subfolder_404s_for_the_other_section(self):
+        self.client.force_authenticate(self.member_79)
+        self.assertEqual(
+            self.client.get('/api/categories/handover/').status_code, 404)
+
+    def test_locked_subfolder_is_listed_but_empty_in_the_parent_payload(self):
+        self.make_file(self.handover, 'handover-pack')
+        self.client.force_authenticate(self.member_79)
+        response = self.client.get('/api/categories/section-79/')
+        children = {c['slug']: c for c in response.data['children']}
+
+        self.assertTrue(children['technical-services']['can_view'])
+        locked = children['handover']
+        self.assertFalse(locked['can_view'])
+        # No subtree, no counts: the caller may not read inside it.
+        self.assertEqual(locked['children'], [])
+        self.assertEqual(locked['file_count'], 0)
+        self.assertEqual(locked['total_file_count'], 0)
+
+
 class CategoryApiTests(PortalTestCase):
     def test_list_returns_only_visible_roots(self):
         self.client.force_authenticate(self.bob)

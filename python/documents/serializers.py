@@ -81,10 +81,19 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         return obj.can_view(user) if user else False
 
     def get_children(self, obj):
+        """Published subfolders, each flagged with its own `can_view`.
+
+        Subfolders the caller cannot open are listed rather than dropped, so
+        the collection page can show them as locked the same way the
+        dashboard shows locked committees. Their subtree is withheld: a
+        caller who may not open a folder has no business enumerating what is
+        inside it.
+        """
         user = self._user()
+        if user and not obj.can_view(user):
+            return []
         kids = obj.children.filter(is_published=True)
-        visible = [c for c in kids if c.can_view(user)] if user else []
-        return CategoryTreeSerializer(visible, many=True,
+        return CategoryTreeSerializer(kids, many=True,
                                       context=self.context).data
 
     def get_file_count(self, obj):

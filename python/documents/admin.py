@@ -75,8 +75,14 @@ class StoredFileAdminForm(forms.ModelForm):
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ('title', 'parent', 'is_published', 'is_shareable', 'ordering')
-    list_filter = ('is_published', 'is_shareable')
+    # `team` is listed and filterable because scoping a single subfolder is
+    # the fine-grained case: SECTION 79 / Technical Services inherits the
+    # committee above it, but SECTION 79 / Handover can name SECTION 80 and
+    # leave the branch immediately.
+    list_display = ('title', 'parent', 'team', 'is_published',
+                    'is_shareable', 'ordering')
+    list_filter = ('team', 'is_published', 'is_shareable')
+    list_select_related = ('parent', 'team')
     search_fields = ('title', 'slug', 'description')
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')

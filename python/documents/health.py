@@ -68,6 +68,10 @@ class HealthScope:
         Without this the panel would count a subfolder the owner can actually
         open as somebody else's.
 
+        A subfolder that names its own team overrides the inherited one, so a
+        committee that owns SECTION 79 does not get counts for a branch that
+        was handed to SECTION 80.
+
         Returns None for a global scope, meaning "no filter".
         """
         if self.is_global:
@@ -79,14 +83,18 @@ class HealthScope:
             children[category.parent_id].append(category)
 
         allowed = set()
-        stack = [(category, False) for category in children[None]]
+        stack = [(category, None) for category in children[None]]
         while stack:
             category, inherited = stack.pop()
-            in_scope = inherited or category.team_id in self.team_ids
+            owning_team = (
+                category.team_id if category.team_id is not None
+                else inherited
+            )
+            in_scope = owning_team in self.team_ids
             if in_scope:
                 allowed.add(category.id)
             for child in children[category.id]:
-                stack.append((child, in_scope))
+                stack.append((child, owning_team))
         return allowed
 
     def _file_scoped(self, prefix=''):

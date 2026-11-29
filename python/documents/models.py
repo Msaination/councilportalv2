@@ -19,60 +19,81 @@ from django.utils import timezone
 
 # ─── ACL helpers (Phoca-style) ───────────────────────────────
 
-def _ancestor_team_ids(node):
-    """Team ids on *node* and its ancestors, nearest first.
-
-    A folder inside a committee's folder belongs to that committee even when
-    it carries no team of its own — otherwise ``SECTION 79 / Technical
-    Services`` would be open to everyone while its parent was locked.
-    """
-    team_ids = []
-    seen = set()
-    current = node
-    while current is not None and current.pk not in seen:
-        seen.add(current.pk)
-        if getattr(current, 'team_id', None) is not None:
-            team_ids.append(current.team_id)
-        current = getattr(current, 'parent', None)
-    return team_ids
-
-
-def _team_scope_ids(obj):
-    """Every team that can grant access to *obj*.
-
-    For a file this is its own team plus the whole chain of folders holding
-    it, so moving a document into a committee folder restricts it too.
-    """
-    team_ids = set()
-    if getattr(obj, 'team_id', None) is not None:
-        team_ids.add(obj.team_id)
+def _enclosing_node(obj):
+    """The folder that physically holds *obj*, if any."""
     category = getattr(obj, 'category', None)
     if category is not None:
-        team_ids.update(_ancestor_team_ids(category))
-    elif hasattr(obj, 'parent'):
-        team_ids.update(_ancestor_team_ids(obj))
-    return team_ids
+        return category
+    return getattr(obj, 'parent', None)
+
+
+def _acl_chain(obj):
+    """Yield *obj* then every enclosing folder, nearest first."""
+    seen = set()
+    current = obj
+    while current is not None and current.pk not in seen:
+        seen.add(current.pk)
+        yield current
+        current = _enclosing_node(current)
+
+
+def _nearest_acl(obj):
+    """The ACL in force for *obj*, resolved one dimension at a time.
+
+    Each of team, allowed groups and allowed users is taken from the nearest
+    folder that declares one, so anything not stated is inherited. A folder
+    that *does* state its own rule replaces the inherited one — that is what
+    lets a single subfolder be tighter than the committee folder around it
+    (``SECTION 79 / In Committee`` closed to ETHICS while ``SECTION 79``
+    itself stays open to its members).
+
+    Resolving each dimension separately keeps the common case intact: adding
+    a group allowlist to a subfolder does not discard the committee it
+    inherited, it stacks on top of it.
+    """
+    team_id = None
+    group_ids = None
+    user_ids = None
+    for node in _acl_chain(obj):
+        if team_id is None:
+            team_id = getattr(node, 'team_id', None)
+        if group_ids is None:
+            # `.all()` rather than `values_list()` so a prefetch_related on
+            # the viewset is reused instead of re-querying per node.
+            group_ids = [group.pk for group in node.access_groups.all()] or None
+        if user_ids is None:
+            user_ids = [member.pk for member in node.access_users.all()] or None
+        if team_id is not None and group_ids and user_ids:
+            break
+    return team_id, group_ids, user_ids
 
 
 def _can_view(obj, user):
-    """Return True if *user* is allowed to view *obj* (Category or StoredFile)."""
+    """Return True if *user* is allowed to view *obj* (Category or StoredFile).
+
+    Rules are inherited down the folder tree, so a restriction placed on
+    SECTION 79 also covers SECTION 79 / Technical Services, and one placed on
+    a single subfolder covers only that subfolder's branch.
+    """
     if user.is_superuser:
         return True
     if not getattr(obj, 'is_published', True):
         return False
-    # Committee isolation, inherited down the folder tree: committee-scoped
-    # objects are visible to members of that committee only.
-    team_ids = _team_scope_ids(obj)
-    if team_ids and not user.team_memberships.filter(
-            team_id__in=team_ids).exists():
+
+    team_id, group_ids, user_ids = _nearest_acl(obj)
+
+    # Committee isolation: one committee's folder is invisible to the rest.
+    if team_id is not None and not user.team_memberships.filter(
+            team_id=team_id).exists():
         return False
-    if obj.access_users.filter(pk=user.pk).exists():
+
+    # A named individual is let in regardless of group membership.
+    if user_ids and user.pk in user_ids:
         return True
-    # If groups are restricted, the user must belong to an allowed group
-    if obj.access_groups.exists() and not obj.access_groups.filter(
-        pk__in=user.groups.all()
-    ).exists():
+
+    if group_ids and not user.groups.filter(pk__in=group_ids).exists():
         return False
+
     return True
 
 
@@ -197,7 +218,13 @@ class StoredFile(models.Model):
         return self.title
 
     def can_view(self, user):
-        """Files inherit their category's ACL when they have a category."""
+        """Files inherit their category's ACL when they have a category.
+
+        Checked twice on purpose: the file may only *add* to the rule its
+        folder chain imposes, never escape it. A document that happens to
+        carry a different team than the folder holding it cannot be used to
+        smuggle access into that folder.
+        """
         if not _can_view(self, user):
             return False
         return self.category is None or _can_view(self.category, user)
