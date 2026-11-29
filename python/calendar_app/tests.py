@@ -239,6 +239,66 @@ class MeetingApiTests(APITestCase):
         self.assertEqual(response.data['file'], agenda.id)
         self.assertEqual(response.data['file_title'], 'Agenda')
 
+    # --- Document ACL: a visible meeting never leaks its records ------------
+
+    def make_scoped_meeting(self, owner_team):
+        """A global meeting whose folder belongs to `owner_team` only."""
+        from documents.models import Category, StoredFile
+
+        category = Category.objects.create(
+            title='Executive Session', slug='executive-session',
+            team=owner_team,
+        )
+        stored = StoredFile.objects.create(
+            category=category, title='Closed minutes', slug='closed-minutes',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/closed.pdf',
+        )
+        meeting = Meeting.objects.create(
+            title='Executive session',
+            starts_at=timezone.now() + timedelta(days=7),
+            category=category, created_by=self.admin,
+        )
+        meeting.files.add(stored)
+        return meeting
+
+    def test_locked_folder_withholds_records_but_keeps_the_slot(self):
+        meeting = self.make_scoped_meeting(self.team_b)
+
+        self.client.force_authenticate(self.alice)
+        response = self.client.get(f'/api/meetings/{meeting.id}/')
+
+        self.assertEqual(response.status_code, 200)
+        # The date and time stay so the diary remains truthful.
+        self.assertEqual(response.data['title'], 'Executive session')
+        self.assertIsNotNone(response.data['starts_at'])
+        # The route into the records does not.
+        self.assertFalse(response.data['can_open_folder'])
+        self.assertEqual(response.data['attachments'], [])
+        self.assertIsNone(response.data['file'])
+        self.assertIsNone(response.data['file_title'])
+
+    def test_member_sees_the_folder_and_its_attachments(self):
+        meeting = self.make_scoped_meeting(self.team_a)
+
+        self.client.force_authenticate(self.alice)
+        response = self.client.get(f'/api/meetings/{meeting.id}/')
+
+        self.assertTrue(response.data['can_open_folder'])
+        self.assertEqual(
+            [a['title'] for a in response.data['attachments']],
+            ['Closed minutes'],
+        )
+
+    def test_superuser_always_opens_the_folder(self):
+        meeting = self.make_scoped_meeting(self.team_b)
+
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(f'/api/meetings/{meeting.id}/')
+
+        self.assertTrue(response.data['can_open_folder'])
+        self.assertEqual(len(response.data['attachments']), 1)
+
     def test_regular_user_cannot_delete_meeting(self):
         self.client.force_authenticate(self.alice)
         response = self.client.delete(
