@@ -218,6 +218,8 @@ class SectionFolderAclTests(PortalTestCase):
         self.section_79 = Team.objects.create(name='SECTION 79')
         self.section_80 = Team.objects.create(name='SECTION 80')
 
+        self.outsider = make_user('outsider')
+
         self.member_79 = make_user('member79')
         Membership.objects.create(team=self.section_79, user=self.member_79)
         self.member_80 = make_user('member80')
@@ -268,6 +270,28 @@ class SectionFolderAclTests(PortalTestCase):
         self.member_79.groups.add(self.council_group)
         self.assertTrue(self.services.can_view(self.member_79))
 
+    def test_naming_users_narrows_a_subfolder_to_those_users(self):
+        """`Corporate Services` names its own staff; committee is not enough.
+
+        Being a SECTION 79 member grants the section, not a subfolder that
+        took the trouble to list who may enter it.
+        """
+        self.services.access_users.add(self.member_80)
+
+        self.assertFalse(self.services.can_view(self.member_79))
+        self.assertTrue(self.services.can_view(self.member_80))
+        # The section itself is untouched.
+        self.assertTrue(self.root.can_view(self.member_79))
+
+    def test_named_user_and_group_are_alternatives(self):
+        self.services.access_users.add(self.member_80)
+        self.services.access_groups.add(self.council_group)
+
+        self.member_79.groups.add(self.council_group)
+        self.assertTrue(self.services.can_view(self.member_79))
+        self.assertTrue(self.services.can_view(self.member_80))
+        self.assertFalse(self.services.can_view(self.outsider))
+
     def test_locked_subfolder_404s_for_the_other_section(self):
         self.client.force_authenticate(self.member_79)
         self.assertEqual(
@@ -286,6 +310,26 @@ class SectionFolderAclTests(PortalTestCase):
         self.assertEqual(locked['children'], [])
         self.assertEqual(locked['file_count'], 0)
         self.assertEqual(locked['total_file_count'], 0)
+
+    def test_parent_total_excludes_a_reserved_subfolder(self):
+        """The section's own count must not advertise the reserved branch."""
+        self.make_file(self.services, 'services-pack')
+        self.make_file(self.handover, 'handover-pack')
+        self.services.access_users.add(self.member_80)
+        # member80 needs the section too, or the root itself is out of reach.
+        Membership.objects.create(team=self.section_79, user=self.member_80)
+
+        self.client.force_authenticate(self.member_79)
+        root = self.client.get('/api/categories/section-79/').data
+        # `services` is reserved for member80, `handover` is SECTION 80's,
+        # so member79 reads neither file and must not be told about them.
+        self.assertEqual(root['total_file_count'], 0)
+
+        self.client.force_authenticate(self.member_80)
+        root = self.client.get('/api/categories/section-79/').data
+        # Named on `services` (1 file) and a SECTION 80 member for `handover`
+        # (1 file), so both count for them and neither counts for member79.
+        self.assertEqual(root['total_file_count'], 2)
 
 
 class CategoryApiTests(PortalTestCase):

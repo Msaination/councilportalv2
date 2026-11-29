@@ -103,18 +103,28 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         return sum(1 for f in obj.files.filter(is_published=True)
                    if f.can_view(user))
 
+    def _visible_total(self, obj, user):
+        """Files the caller may read, across this folder and its open subtree."""
+        if not obj.can_view(user):
+            return 0
+        total = self.get_file_count(obj)
+        for child in obj.children.filter(is_published=True):
+            total += self._visible_total(child, user)
+        return total
+
     def get_total_file_count(self, obj):
-        """Zero for a folder the caller cannot open.
+        """Volume the caller is actually allowed to read.
 
         `Category.total_file_count()` is a raw recursive count with no ACL,
         so returning it verbatim would tell a non-member how many documents
         sit behind a locked folder. Volume is still a disclosure even when
-        the titles are not.
+        the titles are not — including where a single subfolder is reserved
+        for named people.
         """
         user = self._user()
-        if user and not obj.can_view(user):
+        if not user:
             return 0
-        return obj.total_file_count()
+        return self._visible_total(obj, user)
 
 
 # ─── File ───────────────────────────────────────────────────

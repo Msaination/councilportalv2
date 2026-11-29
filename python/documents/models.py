@@ -82,19 +82,24 @@ def _can_view(obj, user):
 
     team_id, group_ids, user_ids = _nearest_acl(obj)
 
+    # Naming people is the most specific statement a folder can make, so it
+    # outranks the committee it would otherwise inherit: a confidential
+    # branch can be opened to one named officer who is not a member.
+    if user_ids and user.pk in user_ids:
+        return True
+
     # Committee isolation: one committee's folder is invisible to the rest.
     if team_id is not None and not user.team_memberships.filter(
             team_id=team_id).exists():
         return False
 
-    # A named individual is let in regardless of group membership.
-    if user_ids and user.pk in user_ids:
+    # Naming anyone at all is a decision to name *everyone* — so once a
+    # allowlist exists, being a committee member is no longer enough. This is
+    # what lets SECTION 79 / Corporate Services name its own staff while the
+    # committee's other members keep the rest of SECTION 79.
+    if not user_ids and not group_ids:
         return True
-
-    if group_ids and not user.groups.filter(pk__in=group_ids).exists():
-        return False
-
-    return True
+    return bool(group_ids) and user.groups.filter(pk__in=group_ids).exists()
 
 
 # ─── Category (recursive tree) ───────────────────────────────
