@@ -132,6 +132,29 @@ class CategoryApiTests(PortalTestCase):
         slugs = {c['slug'] for c in results(response)}
         self.assertEqual(slugs, {'public'})
 
+    def test_include_locked_returns_hidden_roots_flagged(self):
+        """The dashboard shows a denied committee as locked rather than
+        omitting it, so it asks for the full list and reads `can_view`."""
+        self.client.force_authenticate(self.bob)
+        response = self.client.get('/api/categories/?include_locked=1')
+
+        rows = {c['slug']: c['can_view'] for c in results(response)}
+        self.assertEqual(rows, {'public': True, 'restricted': False})
+
+    def test_include_locked_does_not_leak_files_or_counts(self):
+        """A locked folder reports itself as locked and exposes none of its
+        own files — the flag is about the folder, not a way in."""
+        self.client.force_authenticate(self.bob)
+        response = self.client.get('/api/categories/?include_locked=1')
+        restricted = next(
+            c for c in results(response) if c['slug'] == 'restricted')
+
+        self.assertFalse(restricted['can_view'])
+        self.assertEqual(restricted['file_count'], 0)
+
+        detail = self.client.get('/api/categories/restricted/')
+        self.assertEqual(detail.status_code, 404)
+
     def test_detail_404_for_hidden_category(self):
         self.client.force_authenticate(self.bob)
         response = self.client.get('/api/categories/restricted/')

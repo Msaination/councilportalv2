@@ -88,10 +88,25 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
     def list(self, request):
-        """Return only root-level categories visible to the user."""
+        """Root-level categories, ACL-filtered unless asked for otherwise.
+
+        ?include_locked=1 returns every published root and lets `can_view`
+        say which ones the caller may open. The dashboard needs that to show
+        a committee it is *not* a member of as visibly locked rather than
+        silently absent — a folder that vanishes looks like a bug, whereas a
+        locked one explains itself.
+
+        The default stays filtered: a list that is only ever rendered as
+        clickable links should not contain links that 404.
+        """
         user = request.user
+        include_locked = request.query_params.get('include_locked') in (
+            '1', 'true', 'yes',
+        )
         qs = self.filter_queryset(self.get_queryset())
-        roots = [c for c in qs if c.is_root and c.can_view(user)]
+        roots = [c for c in qs if c.is_root]
+        if not include_locked:
+            roots = [c for c in roots if c.can_view(user)]
         page = self.paginate_queryset(roots)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
