@@ -6,7 +6,7 @@ from .models import Meeting
 @admin.register(Meeting)
 class MeetingAdmin(admin.ModelAdmin):
     list_display = ('title', 'starts_at', 'ends_at', 'location', 'team',
-                    'document_count', 'created_by')
+                    'category', 'document_count', 'created_by')
     list_filter = ('team', 'starts_at')
     search_fields = ('title', 'description', 'location')
     # `files` is a many-to-many, so filter_horizontal gives the two-panel
