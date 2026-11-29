@@ -177,6 +177,21 @@ class Category(models.Model):
         return [c for c in self.children.filter(is_published=True)
                 if c.can_view(user)]
 
+    def ancestors(self):
+        """Every enclosing folder, outermost first.
+
+        Ordered so a breadcrumb reads left to right from the root down to
+        this folder's parent — the order the reader scans them in.
+        """
+        chain = []
+        seen = {self.pk}
+        current = self.parent
+        while current is not None and current.pk not in seen:
+            chain.append(current)
+            seen.add(current.pk)
+            current = current.parent
+        return list(reversed(chain))
+
     def total_file_count(self):
         """Return the total number of files in this category and all its children."""
         count = self.files.filter(is_published=True).count()

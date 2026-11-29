@@ -122,10 +122,24 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         return obj
 
     def retrieve(self, request, slug=None):
-        """Detail view: tree fields plus ACL-filtered direct files."""
+        """Detail view: tree fields, breadcrumb trail, ACL-filtered files."""
         category = self.get_object()  # ACL-checked, 404 if not visible
         data = CategoryTreeSerializer(category,
                                       context={'request': request}).data
+        # The trail is sent by the server rather than reassembled from the
+        # tree client-side: a folder can be reachable without its parent
+        # being reachable (a name-specific allowlist outranks the committee),
+        # so each step carries its own `can_view` and the UI can show a
+        # locked step instead of linking somewhere that 404s.
+        data['breadcrumbs'] = [
+            {
+                'id': node.id,
+                'title': node.title,
+                'slug': node.slug,
+                'can_view': node.can_view(request.user),
+            }
+            for node in category.ancestors()
+        ]
         visible = [f for f in category.files.filter(is_published=True)
                    if f.can_view(request.user)]
         data['files'] = StoredFileSerializer(
@@ -381,8 +395,16 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
 
     MAX_FILE_SIZE = 500 * 1024 * 1024  # 500 MB
     ALLOWED_EXTENSIONS = {
-        'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
-        'txt', 'csv', 'zip', 'rar', '7z',
+        # Microsoft Word — including macro-enabled and template variants;
+        # council documents are routinely saved as .dotx or .docm.
+        'doc', 'docx', 'docm', 'dot', 'dotx', 'dotm',
+        # Microsoft Excel — .xlsm is what the gazette spreadsheets arrive as.
+        'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm',
+        # Microsoft PowerPoint
+        'ppt', 'pptx', 'pptm', 'pot', 'potx', 'potm', 'pps', 'ppsx', 'ppsm',
+        # XML (Office 2003 XML, exports, data files)
+        'xml',
+        'pdf', 'txt', 'csv', 'zip', 'rar', '7z',
         # media that the frontend can preview/play
         'png', 'jpg', 'jpeg', 'gif', 'webp',
         'mp3', 'wav', 'ogg', 'mp4', 'webm',

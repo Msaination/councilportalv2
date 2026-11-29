@@ -21,6 +21,7 @@ from accounts.models import Membership, Team
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
 )
+from .views import StoredFileViewSet
 
 TEST_MEDIA_ROOT = tempfile.mkdtemp()
 
@@ -530,6 +531,66 @@ class UploadApiTests(PortalTestCase):
         self.client.force_authenticate(self.admin)
         response = self._upload('malware.exe')
         self.assertEqual(response.status_code, 400)
+
+    def test_microsoft_office_formats_are_accepted(self):
+        """Every Office family, including the macro-enabled variants.
+
+        `.xlsm` was rejected while `.xlsx` was allowed, which blocked the
+        gazette spreadsheets this portal exists to hold.
+        """
+        office = [
+            'docm', 'dotx', 'dotm',
+            'xlsm', 'xlsb', 'xltx', 'xltm',
+            'pptm', 'potx', 'ppsx', 'ppsm',
+            'xml',
+        ]
+        self.client.force_authenticate(self.admin)
+        for index, ext in enumerate(office):
+            response = self.client.post('/api/files/upload/', {
+                'file': SimpleUploadedFile(
+                    f'sheet-{index}.{ext}', b'payload',
+                    content_type='application/octet-stream'),
+                'title': f'Doc {ext}',
+                'slug': f'doc-{ext}',
+            }, format='multipart')
+            self.assertEqual(
+                response.status_code, 201,
+                f'.{ext} was rejected: {response.data}',
+            )
+
+    def test_outlook_message_files_are_not_accepted(self):
+        """`.msg` is deliberately excluded — it is mail, not a record."""
+        self.client.force_authenticate(self.admin)
+        response = self._upload('mail.msg')
+        self.assertEqual(response.status_code, 400)
+
+    def test_frontend_allow_list_matches_the_backend(self):
+        """The dropzone filters before uploading, so a drift is invisible.
+
+        Parsed from the TypeScript source rather than duplicated here: the
+        point is to fail when the two lists stop agreeing.
+        """
+        import re
+        from pathlib import Path
+
+        source = (Path(__file__).resolve().parent.parent.parent
+                  / 'frontend' / 'lib' / 'file-types.ts')
+        if not source.exists():
+            self.skipTest('frontend submodule not checked out')
+
+        block = re.search(
+            r'ALLOWED_UPLOAD_EXTENSIONS = new Set\(\[(.*?)\]\)',
+            source.read_text(), re.S)
+        self.assertIsNotNone(block, 'allow-list not found in file-types.ts')
+        frontend = set(re.findall(r"'([a-z0-9]+)'", block.group(1)))
+
+        backend = StoredFileViewSet.ALLOWED_EXTENSIONS
+        self.assertEqual(
+            frontend, backend,
+            'frontend and backend upload allow-lists disagree: '
+            f'only frontend={sorted(frontend - backend)}, '
+            f'only backend={sorted(backend - frontend)}',
+        )
 
     def test_upload_creates_file_and_log(self):
         self.client.force_authenticate(self.admin)
