@@ -66,10 +66,12 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     file_count = serializers.SerializerMethodField()
     total_file_count = serializers.SerializerMethodField()
     can_view = serializers.SerializerMethodField()
+    cover_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Category
         fields = ('id', 'title', 'slug', 'is_published', 'ordering',
+                  'is_gallery', 'cover_url',
                   'children', 'file_count', 'total_file_count', 'can_view')
 
     def _user(self):
@@ -79,6 +81,27 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     def get_can_view(self, obj):
         user = self._user()
         return obj.can_view(user) if user else False
+
+    def get_cover_url(self, obj):
+        """Image for the folder tile: the chosen photo, else the first one.
+
+        Only ever names a photo the caller may read, so a locked folder does
+        not leak a thumbnail path.
+        """
+        user = self._user()
+        if not user or not obj.can_view(user):
+            return None
+
+        candidate = obj.cover_file
+        if candidate is not None and candidate.can_view(user):
+            return candidate.external_url or (candidate.local_file.url
+                                              if candidate.local_file else None)
+
+        first = obj.files.filter(is_published=True, mime_type__startswith='image/').first()
+        if first is not None and first.can_view(user):
+            return first.external_url or (first.local_file.url
+                                          if first.local_file else None)
+        return None
 
     def get_children(self, obj):
         """Published subfolders, each flagged with its own `can_view`.
@@ -141,7 +164,7 @@ class StoredFileSerializer(serializers.ModelSerializer):
     class Meta:
         model = StoredFile
         fields = (
-            'id', 'title', 'slug', 'description', 'storage',
+            'id', 'title', 'slug', 'description', 'caption', 'storage',
             'local_file', 'external_url', 'filesize', 'mime_type',
             'is_published', 'download_count', 'created', 'modified',
             'preview_kind', 'extension', 'can_download', 'category',

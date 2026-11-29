@@ -466,6 +466,52 @@ class CategoryApiTests(PortalTestCase):
         self.assertFalse(child.can_view(self.outsider))
         self.assertTrue(child.can_view(self.bob))
 
+    def test_gallery_flag_and_cover_photo_are_serialized(self):
+        """A gallery is declared, not deduced, and carries a tile image."""
+        self.public_cat.is_gallery = True
+        photo = StoredFile.objects.create(
+            category=self.public_cat, title='Swearing in', slug='swearing-in',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/swearing-in.jpg',
+            mime_type='image/jpeg',
+        )
+        self.public_cat.cover_file = photo
+        self.public_cat.save(update_fields=['is_gallery', 'cover_file'])
+
+        self.client.force_authenticate(self.bob)
+        response = self.client.get('/api/categories/public/')
+
+        self.assertTrue(response.data['is_gallery'])
+        self.assertEqual(response.data['cover_url'],
+                         'https://example.com/swearing-in.jpg')
+
+    def test_cover_url_falls_back_to_the_first_image(self):
+        self.public_cat.is_gallery = True
+        self.public_cat.save(update_fields=['is_gallery'])
+        StoredFile.objects.create(
+            category=self.public_cat, title='Proceedings', slug='proceedings',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/proceedings.jpg',
+            mime_type='image/jpeg',
+        )
+
+        self.client.force_authenticate(self.bob)
+        response = self.client.get('/api/categories/public/')
+        self.assertEqual(response.data['cover_url'],
+                         'https://example.com/proceedings.jpg')
+
+    def test_cover_url_is_withheld_from_a_locked_folder(self):
+        """A thumbnail path is still a disclosure."""
+        self.restricted_cat.is_gallery = True
+        self.restricted_cat.save(update_fields=['is_gallery'])
+
+        self.client.force_authenticate(self.bob)
+        response = self.client.get('/api/categories/?include_locked=1')
+        row = next(c for c in results(response) if c['slug'] == 'restricted')
+
+        self.assertFalse(row['can_view'])
+        self.assertIsNone(row['cover_url'])
+
 
 class StoredFileAdminFormTests(TestCase):
     """Admin must explain missing payloads instead of raising the DB constraint."""

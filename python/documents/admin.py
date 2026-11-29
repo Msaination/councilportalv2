@@ -80,14 +80,14 @@ class CategoryAdmin(admin.ModelAdmin):
     # the fine-grained case: SECTION 79 / Technical Services inherits the
     # committee above it, but SECTION 79 / Handover can name SECTION 80 and
     # leave the branch immediately.
-    list_display = ('title', 'parent', 'team', 'is_published',
+    list_display = ('title', 'parent', 'team', 'is_gallery', 'is_published',
                     'is_shareable', 'ordering')
-    list_filter = ('team', 'is_published', 'is_shareable')
+    list_filter = ('team', 'is_gallery', 'is_published', 'is_shareable')
     list_select_related = ('parent', 'team')
     search_fields = ('title', 'slug', 'description')
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')
-    raw_id_fields = ('owner',)
+    raw_id_fields = ('owner', 'cover_file')
 
     def save_model(self, request, obj, form, change):
         """Never leave a new folder unscoped.
@@ -111,7 +111,7 @@ class StoredFileAdmin(admin.ModelAdmin):
                     'mime_type', 'is_published', 'download_count', 'created')
     list_filter = ('team', 'storage', 'is_published', 'category', 'created')
     list_select_related = ('category', 'team')
-    search_fields = ('title', 'slug', 'description')
+    search_fields = ('title', 'slug', 'caption', 'description')
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')
     raw_id_fields = ('owner',)

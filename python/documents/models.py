@@ -193,6 +193,19 @@ class Category(models.Model):
         help_text='Allow share links for files in this category. '
                   'Disable for confidential folders.',
     )
+    is_gallery = models.BooleanField(
+        default=False,
+        help_text='Render this folder as a photo album: thumbnails and a '
+                  'lightbox instead of file cards. Set explicitly — a folder '
+                  'holding one non-image should not silently stop being an '
+                  'album.',
+    )
+    cover_file = models.ForeignKey(
+        'StoredFile', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='covered_categories',
+        help_text='Photo shown on the resource tile. Empty falls back to the '
+                  'first image in the folder.',
+    )
 
     class Meta:
         verbose_name = 'Resource category'
@@ -252,6 +265,11 @@ class StoredFile(models.Model):
     title = models.CharField(max_length=255)
     slug = models.SlugField(unique=True)
     description = models.TextField(blank=True)
+    caption = models.CharField(
+        max_length=255, blank=True,
+        help_text='Short line shown under the photo in a gallery. Left blank '
+                  'for ordinary documents.',
+    )
 
     # Multi-tenancy — the committee that owns this file. Empty means the
     # containing folder decides; an unfiled document with no access groups
