@@ -144,14 +144,18 @@ def meetings_without_records(scope, totals):
 
     Future meetings are excluded on purpose: one that has not happened yet
     cannot be expected to have minutes.
+
+    ``prefetch_related('files')`` rather than ``select_related``: this is a
+    many-to-many now, and the check below must not fire a query per meeting.
     """
     missing = []
     past = (scope.meetings()
             .filter(starts_at__lt=timezone.now())
-            .select_related('category', 'file', 'team')
+            .select_related('category', 'team')
+            .prefetch_related('files')
             .order_by('-starts_at'))
     for meeting in past:
-        if meeting.file_id:
+        if any(meeting.files.all()):
             continue
         if meeting.category_id and totals.get(meeting.category_id, 0) > 0:
             continue

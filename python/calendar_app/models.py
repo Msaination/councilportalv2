@@ -22,10 +22,15 @@ class Meeting(models.Model):
         related_name='meetings',
         help_text='Optional collection this meeting belongs to.',
     )
-    file = models.ForeignKey(
-        'documents.StoredFile', null=True, blank=True,
-        on_delete=models.SET_NULL, related_name='meetings',
-        help_text='Optional document this meeting links to.',
+    # A meeting may reference several documents (agenda, minutes, annexures).
+    # This replaced a single `file` ForeignKey; the serializer still exposes
+    # `file` / `file_title` derived from the first attachment so existing API
+    # consumers did not have to change.
+    files = models.ManyToManyField(
+        'documents.StoredFile', blank=True, related_name='meetings',
+        verbose_name='Files',
+        help_text='Documents this meeting links to — agenda, minutes, '
+                  'annexures. Any number may be attached.',
     )
     attendees = models.ManyToManyField(
         settings.AUTH_USER_MODEL, blank=True, related_name='meetings',
@@ -44,6 +49,19 @@ class Meeting(models.Model):
 
     def __str__(self):
         return f'{self.title} — {self.starts_at:%Y-%m-%d %H:%M}'
+
+    @property
+    def primary_file(self):
+        """First attachment, or None.
+
+        `files` has no meaningful intrinsic order, so this sorts by id to stay
+        stable between requests — a link that changed target on every reload
+        would be worse than no link.
+        """
+        return self.files.order_by('id').first()
+
+    def has_documents(self):
+        return self.files.exists()
 
     def is_visible_to(self, user):
         """Team-scoped meetings are team-only; empty ACL means open."""

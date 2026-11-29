@@ -9,6 +9,13 @@ class MeetingSerializer(serializers.ModelSerializer):
     team_name = serializers.SerializerMethodField()
     category_title = serializers.SerializerMethodField()
     category_slug = serializers.SerializerMethodField()
+    # `files` replaced the single `file` ForeignKey, but the browser only ever
+    # needed one link per meeting. `file` / `file_title` are therefore kept as
+    # derived fields pointing at the first attachment, so no frontend change
+    # was required. `attachments` exposes the full list for callers that want
+    # it.
+    attachments = serializers.SerializerMethodField()
+    file = serializers.SerializerMethodField()
     file_title = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
     attendee_names = serializers.SerializerMethodField()
@@ -19,7 +26,7 @@ class MeetingSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'title', 'description', 'location', 'starts_at', 'ends_at',
             'team', 'team_name', 'category', 'category_title', 'category_slug',
-            'file', 'file_title', 'attendees', 'attendee_names',
+            'attachments', 'file', 'file_title', 'attendees', 'attendee_names',
             'groups', 'group_names', 'is_mine', 'created_at',
         )
         read_only_fields = ('created_at',)
@@ -33,8 +40,19 @@ class MeetingSerializer(serializers.ModelSerializer):
     def get_category_slug(self, obj):
         return obj.category.slug if obj.category else None
 
+    def get_attachments(self, obj):
+        return [
+            {'id': stored.id, 'title': stored.title}
+            for stored in obj.files.order_by('id')
+        ]
+
+    def get_file(self, obj):
+        primary = obj.primary_file
+        return primary.id if primary else None
+
     def get_file_title(self, obj):
-        return obj.file.title if obj.file else None
+        primary = obj.primary_file
+        return primary.title if primary else None
 
     def get_is_mine(self, obj):
         request = self.context.get('request')

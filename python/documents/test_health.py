@@ -124,18 +124,30 @@ class HealthReportTests(APITestCase):
 
         self.assertIn('Past', titles)
         self.assertNotIn('Upcoming', titles)
-        self.assertEqual(future.file_id, None)
-        self.assertEqual(past.file_id, None)
+        self.assertFalse(future.has_documents())
+        self.assertFalse(past.has_documents())
 
     def test_meeting_with_a_linked_document_is_not_missing(self):
         category = Category.objects.create(title='Pack', slug='pack')
         document = make_file(category, 'Minutes')
         Meeting.objects.create(
             title='Has pack', starts_at=timezone.now() - timedelta(days=1),
-            file=document,
-        )
+        ).files.add(document)
 
         self.assertEqual(meetings_without_records(self.scope(), {}), [])
+
+    def test_meeting_with_several_documents_is_not_missing(self):
+        """A meeting links to a set now, not a single file."""
+        category = Category.objects.create(title='Pack', slug='pack')
+        agenda = make_file(category, 'Agenda')
+        minutes = make_file(category, 'Minutes')
+        meeting = Meeting.objects.create(
+            title='Full pack', starts_at=timezone.now() - timedelta(days=1),
+        )
+        meeting.files.set([agenda, minutes])
+
+        self.assertEqual(meetings_without_records(self.scope(), {}), [])
+        self.assertEqual(meeting.files.count(), 2)
 
     def test_meeting_with_a_populated_folder_is_not_missing(self):
         category = Category.objects.create(title='Pack', slug='pack')

@@ -193,13 +193,51 @@ class MeetingApiTests(APITestCase):
         meeting = Meeting.objects.create(
             title='Linked meeting',
             starts_at=timezone.now() + timedelta(days=6),
-            category=category, file=file_obj, created_by=self.admin,
+            category=category, created_by=self.admin,
         )
+        meeting.files.add(file_obj)
         self.client.force_authenticate(self.alice)
         response = self.client.get(f'/api/meetings/{meeting.id}/')
         self.assertEqual(response.data['category_slug'], 'agenda')
         self.assertEqual(response.data['category_title'], 'Agenda')
+        # `file` / `file_title` mirror the first attachment so existing
+        # consumers keep working now that a meeting holds a set.
+        self.assertEqual(response.data['file'], file_obj.id)
         self.assertEqual(response.data['file_title'], 'Agenda PDF')
+        self.assertEqual(
+            response.data['attachments'],
+            [{'id': file_obj.id, 'title': 'Agenda PDF'}],
+        )
+
+    def test_meeting_serializes_multiple_documents(self):
+        from documents.models import Category, StoredFile
+
+        category = Category.objects.create(title='Pack', slug='pack')
+        agenda = StoredFile.objects.create(
+            category=category, title='Agenda', slug='agenda-2',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/agenda.pdf',
+        )
+        minutes = StoredFile.objects.create(
+            category=category, title='Minutes', slug='minutes',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/minutes.pdf',
+        )
+        meeting = Meeting.objects.create(
+            title='Full pack',
+            starts_at=timezone.now() + timedelta(days=6),
+            created_by=self.admin,
+        )
+        meeting.files.set([agenda, minutes])
+
+        self.client.force_authenticate(self.alice)
+        response = self.client.get(f'/api/meetings/{meeting.id}/')
+
+        titles = [a['title'] for a in response.data['attachments']]
+        self.assertEqual(titles, ['Agenda', 'Minutes'])
+        # Deterministic: the oldest attachment is the one the link follows.
+        self.assertEqual(response.data['file'], agenda.id)
+        self.assertEqual(response.data['file_title'], 'Agenda')
 
     def test_regular_user_cannot_delete_meeting(self):
         self.client.force_authenticate(self.alice)
