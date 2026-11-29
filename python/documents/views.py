@@ -218,6 +218,55 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         category.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    def partial_update(self, request, slug=None):
+        """Set the gallery flag and cover photo (admin only).
+
+        Deliberately narrow: title, slug and the ACL are edited in Django
+        admin, where the consequences are visible. This exists so a cover can
+        be chosen while looking at the photographs, which is where the
+        decision is actually made.
+        """
+        category = self.get_object()  # ACL-checked, 404 if not visible
+        fields = []
+
+        if 'is_gallery' in request.data:
+            category.is_gallery = bool(request.data['is_gallery'])
+            fields.append('is_gallery')
+
+        if 'cover_file' in request.data:
+            raw = request.data['cover_file']
+            if raw in (None, '', 'null'):
+                category.cover_file = None
+            else:
+                try:
+                    photo = StoredFile.objects.get(pk=int(raw))
+                except (TypeError, ValueError, StoredFile.DoesNotExist):
+                    return Response({'error': 'Photo not found.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                # A cover is one of the folder's own photos: anything else
+                # would put a thumbnail on a folder the caller cannot browse.
+                if photo.category_id != category.pk:
+                    return Response(
+                        {'error': 'The cover must be a photo in this folder.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not photo.can_view(request.user):
+                    return Response({'error': 'Photo not found.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                category.cover_file = photo
+            fields.append('cover_file')
+
+        if not fields:
+            return Response(
+                {'error': 'Nothing to update. Send is_gallery or cover_file.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        category.save(update_fields=fields)
+        serializer = CategoryTreeSerializer(category,
+                                            context={'request': request})
+        return Response(serializer.data)
+
     @action(detail=True, methods=['get'], url_path='files')
     def files(self, request, slug=None):
         """Files directly in this category (ACL-filtered)."""

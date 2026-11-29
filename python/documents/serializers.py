@@ -67,11 +67,12 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     total_file_count = serializers.SerializerMethodField()
     can_view = serializers.SerializerMethodField()
     cover_url = serializers.SerializerMethodField()
+    cover_file_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Category
         fields = ('id', 'title', 'slug', 'is_published', 'ordering',
-                  'is_gallery', 'cover_url',
+                  'is_gallery', 'cover_url', 'cover_file_id',
                   'children', 'file_count', 'total_file_count', 'can_view')
 
     def _user(self):
@@ -82,8 +83,19 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         user = self._user()
         return obj.can_view(user) if user else False
 
+    def get_cover_file_id(self, obj):
+        """The chosen cover photo, so the UI can mark it as already set."""
+        user = self._user()
+        if not user or not obj.can_view(user):
+            return None
+        return obj.cover_file_id
+
     def get_cover_url(self, obj):
         """Image for the folder tile: the chosen photo, else the first one.
+
+        Absolute URL, not a path: the frontend is served from a different
+        origin than Django, so a bare `/media/...` resolves against the
+        Next.js host and 404s — which is what an empty tile frame looks like.
 
         Only ever names a photo the caller may read, so a locked folder does
         not leak a thumbnail path.
@@ -94,14 +106,23 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
 
         candidate = obj.cover_file
         if candidate is not None and candidate.can_view(user):
-            return candidate.external_url or (candidate.local_file.url
-                                              if candidate.local_file else None)
+            return self._image_url(candidate)
 
-        first = obj.files.filter(is_published=True, mime_type__startswith='image/').first()
+        first = obj.files.filter(is_published=True,
+                                 mime_type__startswith='image/').first()
         if first is not None and first.can_view(user):
-            return first.external_url or (first.local_file.url
-                                          if first.local_file else None)
+            return self._image_url(first)
         return None
+
+    def _image_url(self, photo):
+        """Absolute URL for a photo's bytes."""
+        if photo.storage == photo.StorageKind.EXTERNAL or photo.external_url:
+            return photo.external_url or None
+        if not photo.local_file:
+            return None
+        request = self.context.get('request')
+        return (request.build_absolute_uri(photo.local_file.url)
+                if request else photo.local_file.url)
 
     def get_children(self, obj):
         """Published subfolders, each flagged with its own `can_view`.

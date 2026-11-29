@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.utils.html import format_html
 
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
@@ -80,14 +81,29 @@ class CategoryAdmin(admin.ModelAdmin):
     # the fine-grained case: SECTION 79 / Technical Services inherits the
     # committee above it, but SECTION 79 / Handover can name SECTION 80 and
     # leave the branch immediately.
-    list_display = ('title', 'parent', 'team', 'is_gallery', 'is_published',
-                    'is_shareable', 'ordering')
+    list_display = ('title', 'parent', 'team', 'is_gallery', 'cover_preview',
+                    'is_published', 'is_shareable', 'ordering')
     list_filter = ('team', 'is_gallery', 'is_published', 'is_shareable')
-    list_select_related = ('parent', 'team')
+    list_select_related = ('parent', 'team', 'cover_file')
     search_fields = ('title', 'slug', 'description')
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')
-    raw_id_fields = ('owner', 'cover_file')
+    # Search for the photo rather than typing a database id — the file list is
+    # too long to memorise, and StoredFileAdmin already provides the search.
+    autocomplete_fields = ('cover_file',)
+    raw_id_fields = ('owner',)
+
+    @admin.display(description='Cover')
+    def cover_preview(self, obj):
+        photo = obj.cover_file
+        if photo is None or photo.storage != photo.StorageKind.LOCAL:
+            return '—'
+        if not photo.local_file:
+            return '—'
+        return format_html(
+            '<img src="{}" style="height:36px;border-radius:4px" />',
+            photo.local_file.url,
+        )
 
     def save_model(self, request, obj, form, change):
         """Never leave a new folder unscoped.

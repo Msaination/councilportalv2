@@ -512,6 +512,47 @@ class CategoryApiTests(PortalTestCase):
         self.assertFalse(row['can_view'])
         self.assertIsNone(row['cover_url'])
 
+    def test_admin_can_set_the_cover_from_the_api(self):
+        photo = StoredFile.objects.create(
+            category=self.public_cat, title='Chamber', slug='chamber',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/chamber.jpg',
+            mime_type='image/jpeg',
+        )
+        self.client.force_authenticate(self.admin)
+        response = self.client.patch('/api/categories/public/', {
+            'cover_file': photo.id, 'is_gallery': True,
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.public_cat.refresh_from_db()
+        self.assertEqual(self.public_cat.cover_file_id, photo.id)
+        self.assertTrue(self.public_cat.is_gallery)
+        self.assertEqual(response.data['cover_file_id'], photo.id)
+
+    def test_cover_must_belong_to_the_folder(self):
+        """A cover is one of the folder's own photos, not an arbitrary file."""
+        other = Category.objects.create(title='Elsewhere', slug='elsewhere')
+        photo = StoredFile.objects.create(
+            category=other, title='Outsider', slug='outsider',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/outsider.jpg',
+            mime_type='image/jpeg',
+        )
+        self.client.force_authenticate(self.admin)
+        response = self.client.patch('/api/categories/public/', {
+            'cover_file': photo.id,
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_non_admin_cannot_set_the_cover(self):
+        self.client.force_authenticate(self.bob)
+        response = self.client.patch('/api/categories/public/', {
+            'is_gallery': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 403)
+
 
 class StoredFileAdminFormTests(TestCase):
     """Admin must explain missing payloads instead of raising the DB constraint."""
