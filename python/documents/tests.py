@@ -17,6 +17,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from .admin import StoredFileAdminForm
+from accounts.models import Membership, Team
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
 )
@@ -123,6 +124,83 @@ class AclRuleTests(PortalTestCase):
         self.restricted_cat.delete()
         self.restricted_file.refresh_from_db()
         self.assertIsNone(self.restricted_file.category)
+
+
+class CommitteeFolderIsolationTests(PortalTestCase):
+    """A committee's folder is private to that committee.
+
+    Folder scoping is inherited: a subfolder of a locked committee folder is
+    locked too, even without a team of its own. Without that, anyone could
+    reach `SECTION 79 / Technical Services` directly while the parent was
+    denied.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.council_team = Team.objects.create(name='COUNCIL', slug='council')
+        self.ethics_team = Team.objects.create(name='ETHICS', slug='ethics')
+
+        self.member = make_user('councillor_member')
+        Membership.objects.create(
+            team=self.council_team, user=self.member,
+            role=Membership.Role.MEMBER,
+        )
+        self.outsider = make_user('councillor_outside')
+
+        self.council_folder = Category.objects.create(
+            title='COUNCIL', slug='council-folder', team=self.council_team)
+        self.ethics_folder = Category.objects.create(
+            title='ETHICS', slug='ethics-folder', team=self.ethics_team)
+        self.library = Category.objects.create(
+            title='LIBRARY', slug='library')
+        self.ethics_child = Category.objects.create(
+            title='Technical Services', slug='ethics-ts',
+            parent=self.ethics_folder)
+
+    def test_member_can_open_their_committee_folder(self):
+        self.assertTrue(self.council_folder.can_view(self.member))
+
+    def test_non_member_cannot_open_another_committee_folder(self):
+        self.assertFalse(self.ethics_folder.can_view(self.outsider))
+
+    def test_child_folder_inherits_parent_committee(self):
+        self.assertIsNone(self.ethics_child.team_id)
+        self.assertFalse(self.ethics_child.can_view(self.outsider))
+        self.assertTrue(self.ethics_child.can_view(self.admin))
+
+    def test_file_in_locked_folder_is_denied(self):
+        document = self.make_file(self.ethics_folder, 'ethics-minutes')
+        self.assertFalse(document.can_view(self.outsider))
+
+    def test_file_in_nested_locked_folder_is_denied(self):
+        document = self.make_file(self.ethics_child, 'nested-minutes')
+        self.assertFalse(document.can_view(self.outsider))
+
+    def test_unscoped_folder_stays_open(self):
+        """LIBRARY holds council-wide reference material, not committee
+        business, so it remains visible to everyone."""
+        self.assertTrue(self.library.can_view(self.outsider))
+
+    def test_locked_folder_404s_for_a_non_member(self):
+        self.client.force_authenticate(self.outsider)
+        self.assertEqual(
+            self.client.get('/api/categories/ethics-folder/').status_code, 404)
+
+    def test_member_still_reaches_their_own_folder(self):
+        self.client.force_authenticate(self.member)
+        self.assertEqual(
+            self.client.get('/api/categories/council-folder/').status_code, 200)
+
+    def test_locked_folder_reports_zero_files(self):
+        self.make_file(self.ethics_folder, 'ethics-minutes')
+        self.client.force_authenticate(self.outsider)
+        response = self.client.get('/api/categories/?include_locked=1')
+        row = next(c for c in results(response)
+                   if c['slug'] == 'ethics-folder')
+
+        self.assertFalse(row['can_view'])
+        self.assertEqual(row['file_count'], 0)
+        self.assertEqual(row['total_file_count'], 0)
 
 
 class CategoryApiTests(PortalTestCase):

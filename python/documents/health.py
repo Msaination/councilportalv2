@@ -60,18 +60,48 @@ class HealthScope:
     def label(self):
         return 'all' if self.is_global else 'committee'
 
+    def category_ids(self):
+        """In-scope category ids, honouring ancestor team inheritance.
+
+        A folder nested inside a committee's folder belongs to that committee
+        even without a team of its own — the same rule `_can_view` applies.
+        Without this the panel would count a subfolder the owner can actually
+        open as somebody else's.
+
+        Returns None for a global scope, meaning "no filter".
+        """
+        if self.is_global:
+            return None
+
+        categories = list(Category.objects.filter(is_published=True))
+        children = defaultdict(list)
+        for category in categories:
+            children[category.parent_id].append(category)
+
+        allowed = set()
+        stack = [(category, False) for category in children[None]]
+        while stack:
+            category, inherited = stack.pop()
+            in_scope = inherited or category.team_id in self.team_ids
+            if in_scope:
+                allowed.add(category.id)
+            for child in children[category.id]:
+                stack.append((child, in_scope))
+        return allowed
+
     def _file_scoped(self, prefix=''):
         """Q for files belonging to one of the scope's committees."""
         return (
             Q(**{f'{prefix}team_id__in': self.team_ids}) |
-            Q(**{f'{prefix}category__team_id__in': self.team_ids})
+            Q(**{f'{prefix}category_id__in': self.category_ids()})
         )
 
     def categories(self):
         qs = Category.objects.filter(is_published=True)
-        if self.is_global:
+        ids = self.category_ids()
+        if ids is None:
             return qs
-        return qs.filter(team_id__in=self.team_ids)
+        return qs.filter(id__in=ids)
 
     def files(self):
         qs = StoredFile.objects.filter(is_published=True)

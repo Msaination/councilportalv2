@@ -19,16 +19,52 @@ from django.utils import timezone
 
 # ─── ACL helpers (Phoca-style) ───────────────────────────────
 
+def _ancestor_team_ids(node):
+    """Team ids on *node* and its ancestors, nearest first.
+
+    A folder inside a committee's folder belongs to that committee even when
+    it carries no team of its own — otherwise ``SECTION 79 / Technical
+    Services`` would be open to everyone while its parent was locked.
+    """
+    team_ids = []
+    seen = set()
+    current = node
+    while current is not None and current.pk not in seen:
+        seen.add(current.pk)
+        if getattr(current, 'team_id', None) is not None:
+            team_ids.append(current.team_id)
+        current = getattr(current, 'parent', None)
+    return team_ids
+
+
+def _team_scope_ids(obj):
+    """Every team that can grant access to *obj*.
+
+    For a file this is its own team plus the whole chain of folders holding
+    it, so moving a document into a committee folder restricts it too.
+    """
+    team_ids = set()
+    if getattr(obj, 'team_id', None) is not None:
+        team_ids.add(obj.team_id)
+    category = getattr(obj, 'category', None)
+    if category is not None:
+        team_ids.update(_ancestor_team_ids(category))
+    elif hasattr(obj, 'parent'):
+        team_ids.update(_ancestor_team_ids(obj))
+    return team_ids
+
+
 def _can_view(obj, user):
     """Return True if *user* is allowed to view *obj* (Category or StoredFile)."""
     if user.is_superuser:
         return True
     if not getattr(obj, 'is_published', True):
         return False
-    # Committee isolation: committee-scoped objects are visible to members only
-    team_id = getattr(obj, 'team_id', None)
-    if team_id is not None and not user.team_memberships.filter(
-            team_id=team_id).exists():
+    # Committee isolation, inherited down the folder tree: committee-scoped
+    # objects are visible to members of that committee only.
+    team_ids = _team_scope_ids(obj)
+    if team_ids and not user.team_memberships.filter(
+            team_id__in=team_ids).exists():
         return False
     if obj.access_users.filter(pk=user.pk).exists():
         return True

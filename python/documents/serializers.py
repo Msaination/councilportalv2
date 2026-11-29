@@ -64,6 +64,7 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     """Lightweight category for recursive tree views."""
     children = serializers.SerializerMethodField()
     file_count = serializers.SerializerMethodField()
+    total_file_count = serializers.SerializerMethodField()
     can_view = serializers.SerializerMethodField()
 
     class Meta:
@@ -94,6 +95,16 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
                    if f.can_view(user))
 
     def get_total_file_count(self, obj):
+        """Zero for a folder the caller cannot open.
+
+        `Category.total_file_count()` is a raw recursive count with no ACL,
+        so returning it verbatim would tell a non-member how many documents
+        sit behind a locked folder. Volume is still a disclosure even when
+        the titles are not.
+        """
+        user = self._user()
+        if user and not obj.can_view(user):
+            return 0
         return obj.total_file_count()
 
 
