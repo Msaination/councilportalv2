@@ -30,6 +30,7 @@ from accounts.permissions import (
     CanManageContent, CanShareFiles, PasswordChangeRequired,
 )
 
+from . import health
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
 )
@@ -718,6 +719,16 @@ class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
                 .values('id', 'title', 'download_count')
             ),
         })
+
+    @action(detail=False, methods=['get'], url_path='document-health')
+    def document_health(self, request):
+        """What is missing from Document Management, not how much exists.
+
+        Document Management is the core of ECoP; complaints are an
+        integration layered on top. This endpoint reads only documents,
+        categories, and meetings — never the CMS.
+        """
+        return Response(health.document_health())
 
 
 # ─── Session auth helpers ────────────────────────────────────
