@@ -532,6 +532,35 @@ class UploadApiTests(PortalTestCase):
         response = self._upload('malware.exe')
         self.assertEqual(response.status_code, 400)
 
+    def test_title_drops_the_extension(self):
+        """The title is the document's name; the type is an icon, not text."""
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/upload/', {
+            'file': SimpleUploadedFile('LEVIES POLICY 2026.PDF', b'payload'),
+        }, format='multipart')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['title'], 'LEVIES POLICY 2026')
+        self.assertEqual(response.data['extension'], 'pdf')
+
+    def test_typed_title_keeps_dots_that_are_not_the_extension(self):
+        """Only the file's own extension is stripped — version dots survive."""
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/upload/', {
+            'file': SimpleUploadedFile('bylaw.pdf', b'payload'),
+            'title': 'By-law v1.2',
+        }, format='multipart')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['title'], 'By-law v1.2')
+
+    def test_typed_title_repeating_the_extension_is_cleaned(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/upload/', {
+            'file': SimpleUploadedFile('budget.xlsx', b'payload'),
+            'title': 'Budget 2026.xlsx',
+        }, format='multipart')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['title'], 'Budget 2026')
+
     def test_microsoft_office_formats_are_accepted(self):
         """Every Office family, including the macro-enabled variants.
 
@@ -631,8 +660,10 @@ class UploadApiTests(PortalTestCase):
         }, format='multipart')
         self.assertEqual(second.status_code, 201)
         self.assertEqual(second.data['slug'], 'notes-2')
-        # Filename-derived titles are suffixed so duplicates stay distinguishable.
-        self.assertEqual(second.data['title'], 'notes (2).txt')
+        # Filename-derived titles are suffixed so duplicates stay distinguishable,
+        # and carry no extension — the type is shown as an icon instead.
+        self.assertEqual(second.data['title'], 'notes (2)')
+        self.assertEqual(second.data['extension'], 'txt')
 
         third = self.client.post('/api/files/upload/', {
             'file': SimpleUploadedFile('notes.txt', b'third', content_type='text/plain'),

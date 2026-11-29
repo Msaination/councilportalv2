@@ -131,6 +131,7 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
 
 class StoredFileSerializer(serializers.ModelSerializer):
     preview_kind = serializers.SerializerMethodField()
+    extension = serializers.SerializerMethodField()
     can_download = serializers.SerializerMethodField()
     rating_avg = serializers.SerializerMethodField()
     rating_count = serializers.SerializerMethodField()
@@ -143,7 +144,7 @@ class StoredFileSerializer(serializers.ModelSerializer):
             'id', 'title', 'slug', 'description', 'storage',
             'local_file', 'external_url', 'filesize', 'mime_type',
             'is_published', 'download_count', 'created', 'modified',
-            'preview_kind', 'can_download', 'category',
+            'preview_kind', 'extension', 'can_download', 'category',
             'rating_avg', 'rating_count', 'comment_count',
         )
 
@@ -151,9 +152,21 @@ class StoredFileSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         return getattr(request, 'user', None) if request else None
 
+    def _filename(self, obj):
+        return obj.external_url or (obj.local_file.name if obj.local_file else '')
+
     def get_preview_kind(self, obj):
-        name = obj.external_url or (obj.local_file.name if obj.local_file else '')
-        return preview_kind(name)
+        return preview_kind(self._filename(obj))
+
+    def get_extension(self, obj):
+        """Lower-case extension without the dot, or '' when there is none.
+
+        Titles no longer carry the extension, so the type has to arrive as
+        its own field for the UI to render an icon and a badge.
+        """
+        name = self._filename(obj)
+        _, dot, ext = name.rpartition('.')
+        return ext.lower() if dot else ''
 
     def get_category(self, obj):
         """The file's category, or None for a root (uncategorised) file."""

@@ -52,6 +52,20 @@ def _client_ip(request):
 DEFAULT_SHARE_EXPIRY_HOURS = 24 * 7
 
 
+def strip_extension(title, extension):
+    """Drop a trailing ``.ext`` from *title* when it repeats *extension*.
+
+    Titles are document names; the type is carried by an icon and a badge.
+    Only the file's own extension is stripped, so ``Bylaw v1.2`` survives.
+    """
+    if not extension:
+        return title
+    suffix = f'.{extension}'
+    if title.lower().endswith(suffix):
+        return title[:-len(suffix)].strip() or title
+    return title
+
+
 # ─── Permissions ────────────────────────────────────────────
 
 
@@ -500,14 +514,22 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
         # File names are unique — suffix duplicates instead of rejecting them.
         slug = StoredFile.available_slug(slug_base)
 
-        # Keep the visible title in step with an auto-suffixed slug. A title the
-        # caller typed is left alone; only filename-derived titles are adjusted.
+        # The title is the document's name, not its filename: the extension is
+        # shown as an icon and badge instead, so it is stripped here. A title
+        # the caller typed is kept, minus the extension if they repeated it.
+        stem, dot, ext = file_obj.name.rpartition('.')
+        extension = ext.lower() if dot else ''
+        if not dot:
+            stem = file_obj.name
+
         provided_title = (request.data.get('title') or '').strip()
-        title = provided_title or file_obj.name
-        if not provided_title and slug != slug_base:
-            number = slug[len(slug_base):].lstrip('-')
-            stem, dot, ext = title.rpartition('.')
-            title = f'{stem} ({number}).{ext}' if dot else f'{title} ({number})'
+        if provided_title:
+            title = strip_extension(provided_title, extension)
+        else:
+            title = stem
+            if slug != slug_base:
+                number = slug[len(slug_base):].lstrip('-')
+                title = f'{stem} ({number})'
         title = title[:255]
 
         meta = self._mime_and_size(file_obj)
