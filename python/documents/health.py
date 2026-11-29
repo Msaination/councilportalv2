@@ -15,11 +15,93 @@ from collections import defaultdict
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from accounts.models import Team
+from accounts.models import Membership, Team
 from calendar_app.models import Meeting
 from documents.models import Category, DownloadLog, StoredFile, UploadLog
 
 RECENT_UPLOAD_LIMIT = 5
+
+
+class HealthScope:
+    """The slice of Document Management a viewer is allowed to see.
+
+    Superusers and staff see everything. A committee owner — someone with an
+    OWNER or ADMIN membership — sees only the committees they hold, so the
+    figures can never describe documents they have no right to read.
+
+    Scope is defined the same way ``team_coverage`` counts: an object belongs
+    to a committee when its own ``team`` is that committee, or (for files)
+    when the folder holding it is. That keeps the panel internally consistent.
+
+    Figures that are only meaningful globally — documents with no folder,
+    documents with no committee — are returned as ``None`` for a scoped
+    viewer rather than ``0``. Zero would read as "you have none", which is a
+    different and false statement.
+    """
+
+    def __init__(self, user):
+        self.user = user
+        self.is_global = bool(
+            user and user.is_authenticated and
+            (user.is_staff or user.is_superuser)
+        )
+        self.team_ids = set()
+        if not self.is_global:
+            self.team_ids = set(
+                Membership.objects
+                .filter(
+                    user=user,
+                    role__in=(Membership.Role.OWNER, Membership.Role.ADMIN),
+                )
+                .values_list('team_id', flat=True)
+            )
+
+    @property
+    def label(self):
+        return 'all' if self.is_global else 'committee'
+
+    def _file_scoped(self, prefix=''):
+        """Q for files belonging to one of the scope's committees."""
+        return (
+            Q(**{f'{prefix}team_id__in': self.team_ids}) |
+            Q(**{f'{prefix}category__team_id__in': self.team_ids})
+        )
+
+    def categories(self):
+        qs = Category.objects.filter(is_published=True)
+        if self.is_global:
+            return qs
+        return qs.filter(team_id__in=self.team_ids)
+
+    def files(self):
+        qs = StoredFile.objects.filter(is_published=True)
+        if self.is_global:
+            return qs
+        return qs.filter(self._file_scoped())
+
+    def meetings(self):
+        qs = Meeting.objects.all()
+        if self.is_global:
+            return qs
+        return qs.filter(team_id__in=self.team_ids)
+
+    def upload_logs(self):
+        qs = UploadLog.objects.all()
+        if self.is_global:
+            return qs
+        return qs.filter(self._file_scoped(prefix='file__'))
+
+    def download_logs(self):
+        qs = DownloadLog.objects.all()
+        if self.is_global:
+            return qs
+        return qs.filter(self._file_scoped(prefix='file__'))
+
+    def teams(self):
+        qs = Team.objects.all()
+        if self.is_global:
+            return qs
+        return qs.filter(id__in=self.team_ids)
 
 
 def normalise_title(title):
@@ -27,16 +109,17 @@ def normalise_title(title):
     return ' '.join((title or '').split()).casefold()
 
 
-def category_file_totals():
-    """Map each published category id to the published files in its subtree.
+def category_file_totals(scope):
+    """Map each in-scope category id to the published files in its subtree.
 
     Computed in Python from a single prefetch. `Category.total_file_count()`
     recurses one query per node, which is fine for a single page render but
     wasteful when the whole tree is walked — and impossible to bound.
+
+    The parent walk stops at any category outside the scope, so a committee
+    owner's totals never include documents filed above their committee.
     """
-    categories = list(
-        Category.objects.filter(is_published=True).prefetch_related('files'),
-    )
+    categories = list(scope.categories().prefetch_related('files'))
     by_id = {category.id: category for category in categories}
     own = {
         category.id: sum(
@@ -56,14 +139,15 @@ def category_file_totals():
     return totals
 
 
-def meetings_without_records(totals):
+def meetings_without_records(scope, totals):
     """Past meetings with no attached document and no populated folder.
 
     Future meetings are excluded on purpose: one that has not happened yet
     cannot be expected to have minutes.
     """
     missing = []
-    past = (Meeting.objects.filter(starts_at__lt=timezone.now())
+    past = (scope.meetings()
+            .filter(starts_at__lt=timezone.now())
             .select_related('category', 'file', 'team')
             .order_by('-starts_at'))
     for meeting in past:
@@ -75,7 +159,7 @@ def meetings_without_records(totals):
     return missing
 
 
-def duplicate_category_groups():
+def duplicate_category_groups(scope):
     """Categories whose title repeats within the same parent and team.
 
     Scope matters: SECTION 79 and SECTION 80 both legitimately hold a
@@ -83,7 +167,7 @@ def duplicate_category_groups():
     false duplicates. Only a repeat *under the same parent* is a real clash.
     """
     groups = defaultdict(list)
-    for category in Category.objects.order_by('id'):
+    for category in scope.categories().order_by('id'):
         groups[(
             normalise_title(category.title),
             category.team_id,
@@ -114,7 +198,7 @@ def duplicate_category_groups():
     return duplicates
 
 
-def team_coverage():
+def team_coverage(scope):
     """Documents, folders, and meetings per committee.
 
     A document belongs to a committee either directly (``StoredFile.team``)
@@ -129,7 +213,7 @@ def team_coverage():
     are Team's reverse accessors and raise "conflicts with a field".
     """
     teams = (
-        Team.objects
+        scope.teams()
         .annotate(
             category_count=Count(
                 'categories', filter=Q(categories__is_published=True),
@@ -140,9 +224,9 @@ def team_coverage():
     )
 
     documents_by_team = defaultdict(set)
-    scoped = (StoredFile.objects.filter(is_published=True)
-              .values_list('id', 'team_id', 'category__team_id'))
-    for file_id, team_id, category_team_id in scoped:
+    for file_id, team_id, category_team_id in (
+        scope.files().values_list('id', 'team_id', 'category__team_id')
+    ):
         if team_id is not None:
             documents_by_team[team_id].add(file_id)
         if category_team_id is not None:
@@ -161,9 +245,9 @@ def team_coverage():
     ]
 
 
-def recent_uploads(limit=RECENT_UPLOAD_LIMIT):
-    """Newest uploads, newest first."""
-    logs = (UploadLog.objects
+def recent_uploads(scope, limit=RECENT_UPLOAD_LIMIT):
+    """Newest uploads the viewer may see, newest first."""
+    logs = (scope.upload_logs()
             .select_related('file', 'user')
             .order_by('-uploaded_at')[:limit])
     return [
@@ -179,13 +263,18 @@ def recent_uploads(limit=RECENT_UPLOAD_LIMIT):
     ]
 
 
-def document_health():
-    """Assemble the full report for GET /api/admin/stats/document-health/."""
-    published_files = StoredFile.objects.filter(is_published=True)
-    published_categories = Category.objects.filter(is_published=True)
+def document_health(user):
+    """Assemble the report for GET /api/admin/stats/document-health/.
 
-    totals = category_file_totals()
-    missing_meetings = meetings_without_records(totals)
+    ``user`` decides the scope: staff see the whole portal, committee owners
+    see only their committees. Every figure below is filtered through it.
+    """
+    scope = HealthScope(user)
+    published_files = scope.files()
+    published_categories = scope.categories()
+
+    totals = category_file_totals(scope)
+    missing_meetings = meetings_without_records(scope, totals)
 
     storage_bytes = published_files.aggregate(
         total=Sum('filesize'))['total'] or 0
@@ -194,31 +283,46 @@ def document_health():
         1 for category_id in totals if totals[category_id] == 0
     )
 
-    earliest_download = (DownloadLog.objects
+    earliest_download = (scope.download_logs()
                          .order_by('downloaded_at')
                          .values_list('downloaded_at', flat=True)
                          .first())
 
+    # These two are statements about the *portal*, not about any committee,
+    # so a scoped viewer is told "not applicable" rather than "zero".
+    unfiled_documents = (
+        published_files.filter(category__isnull=True).count()
+        if scope.is_global else None
+    )
+    unassigned = (
+        {
+            'documents': published_files.filter(team__isnull=True).count(),
+            'categories': published_categories.filter(
+                team__isnull=True).count(),
+        }
+        if scope.is_global else None
+    )
+
     return {
         'generated_at': timezone.now().isoformat(),
+        'scope': scope.label,
         'totals': {
             'documents': published_files.count(),
             'categories': published_categories.count(),
-            'meetings': Meeting.objects.count(),
-            'upcoming_meetings': Meeting.objects.filter(
+            'meetings': scope.meetings().count(),
+            'upcoming_meetings': scope.meetings().filter(
                 starts_at__gte=timezone.now()).count(),
             'storage_bytes': storage_bytes,
         },
         'health': {
-            'unfiled_documents': published_files.filter(
-                category__isnull=True).count(),
+            'unfiled_documents': unfiled_documents,
             'empty_categories': empty_categories,
             'meetings_without_records': len(missing_meetings),
             'never_downloaded': published_files.filter(
                 download_count=0).count(),
-            'duplicate_category_groups': len(duplicate_category_groups()),
+            'duplicate_category_groups': len(duplicate_category_groups(scope)),
         },
-        'duplicate_categories': duplicate_category_groups(),
+        'duplicate_categories': duplicate_category_groups(scope),
         'meetings_missing_records': [
             {
                 'id': meeting.id,
@@ -228,13 +332,9 @@ def document_health():
             }
             for meeting in missing_meetings[:5]
         ],
-        'recent_uploads': recent_uploads(),
-        'coverage': team_coverage(),
-        'unassigned': {
-            'documents': published_files.filter(team__isnull=True).count(),
-            'categories': published_categories.filter(
-                team__isnull=True).count(),
-        },
+        'recent_uploads': recent_uploads(scope),
+        'coverage': team_coverage(scope),
+        'unassigned': unassigned,
         # DownloadLog starts empty on a fresh portal. Without this the
         # "never downloaded" figure reads as a failure rather than an
         # absence of history, so the UI can caption it honestly.

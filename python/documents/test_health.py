@@ -19,7 +19,7 @@ from accounts.models import Membership, Team
 from calendar_app.models import Meeting
 
 from .health import (
-    category_file_totals, document_health, duplicate_category_groups,
+    HealthScope, category_file_totals, document_health, duplicate_category_groups,
     meetings_without_records, normalise_title,
 )
 from .models import Category, StoredFile
@@ -56,6 +56,17 @@ class HealthReportTests(APITestCase):
         super().tearDownClass()
         shutil.rmtree(TEST_MEDIA_ROOT, ignore_errors=True)
 
+    def setUp(self):
+        # Superuser scope is the "whole portal" view, which most of these
+        # report-shape assertions are about.
+        self.admin = make_user('admin', is_staff=True, is_superuser=True)
+
+    def report(self):
+        return document_health(self.admin)
+
+    def scope(self):
+        return HealthScope(self.admin)
+
     def test_normalise_title_collapses_case_and_whitespace(self):
         self.assertEqual(
             normalise_title('  Technical   Services '),
@@ -75,7 +86,7 @@ class HealthReportTests(APITestCase):
         make_file(grandchild, 'Deep Doc')
         make_file(grandchild, 'Deep Draft', published=False)
 
-        totals = category_file_totals()
+        totals = category_file_totals(self.scope())
 
         self.assertEqual(totals[grandchild.id], 1)  # drafts excluded
         self.assertEqual(totals[leaf.id], 2)
@@ -96,7 +107,7 @@ class HealthReportTests(APITestCase):
         Category.objects.create(
             title='Technical services', slug='ts79b', parent=sec79)
 
-        groups = duplicate_category_groups()
+        groups = duplicate_category_groups(self.scope())
 
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]['parent'], sec79.id)
@@ -108,7 +119,7 @@ class HealthReportTests(APITestCase):
         past = Meeting.objects.create(
             title='Past', starts_at=timezone.now() - timedelta(days=3))
 
-        missing = meetings_without_records({})
+        missing = meetings_without_records(self.scope(), {})
         titles = [meeting.title for meeting in missing]
 
         self.assertIn('Past', titles)
@@ -124,7 +135,7 @@ class HealthReportTests(APITestCase):
             file=document,
         )
 
-        self.assertEqual(meetings_without_records({}), [])
+        self.assertEqual(meetings_without_records(self.scope(), {}), [])
 
     def test_meeting_with_a_populated_folder_is_not_missing(self):
         category = Category.objects.create(title='Pack', slug='pack')
@@ -134,15 +145,15 @@ class HealthReportTests(APITestCase):
             category=category,
         )
 
-        totals = category_file_totals()
-        self.assertEqual(meetings_without_records(totals), [])
+        totals = category_file_totals(self.scope())
+        self.assertEqual(meetings_without_records(self.scope(), totals), [])
 
     def test_unfiled_and_never_downloaded_are_counted(self):
         category = Category.objects.create(title='Filled', slug='filled')
         make_file(category, 'Filed')
         make_file(None, 'Loose')
 
-        payload = document_health()
+        payload = self.report()
 
         self.assertEqual(payload['totals']['documents'], 2)
         self.assertEqual(payload['health']['unfiled_documents'], 1)
@@ -153,7 +164,7 @@ class HealthReportTests(APITestCase):
         filled = Category.objects.create(title='Filled', slug='filled')
         make_file(filled, 'Doc')
 
-        payload = document_health()
+        payload = self.report()
 
         self.assertEqual(payload['health']['empty_categories'], 1)
         empty.refresh_from_db()
@@ -162,13 +173,13 @@ class HealthReportTests(APITestCase):
     def test_download_history_is_none_when_never_used(self):
         """The UI captions "never downloaded" from this date; a fresh portal
         must be able to distinguish "no downloads" from "no history"."""
-        payload = document_health()
+        payload = self.report()
         self.assertIsNone(payload['download_history_since'])
 
     def test_report_contains_no_complaint_data(self):
         """Document Management is the core; complaints are an integration.
         The dashboard must never pull CMS figures."""
-        text = str(document_health()).lower()
+        text = str(self.report()).lower()
         for forbidden in ('complaint', 'ward_number', 'crm-', 'crw-'):
             self.assertNotIn(forbidden, text)
 
@@ -180,7 +191,7 @@ class HealthReportTests(APITestCase):
         Meeting.objects.create(
             title='Sitting', starts_at=timezone.now(), team=team)
 
-        payload = document_health()
+        payload = self.report()
         row = next(
             (r for r in payload['coverage'] if r['team_slug'] == 'council'),
             None,
@@ -190,6 +201,96 @@ class HealthReportTests(APITestCase):
         self.assertEqual(row['documents'], 1)
         self.assertEqual(row['categories'], 1)
         self.assertEqual(row['meetings'], 1)
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT)
+class HealthScopeTests(APITestCase):
+    """A committee owner must never see another committee's figures."""
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TEST_MEDIA_ROOT, ignore_errors=True)
+
+    def setUp(self):
+        self.mine = Team.objects.create(name='Section 79', slug='sec79')
+        self.theirs = Team.objects.create(name='Section 80', slug='sec80')
+
+        self.owner = make_user('owner')
+        Membership.objects.create(
+            team=self.mine, user=self.owner, role=Membership.Role.OWNER,
+        )
+
+        self.member = make_user('member')
+        Membership.objects.create(
+            team=self.mine, user=self.member, role=Membership.Role.MEMBER,
+        )
+
+        self.stranger = make_user('stranger')
+
+        # Two folders in my committee, one in theirs, one shared, one loose.
+        self.my_cat = Category.objects.create(
+            title='Technical Services', slug='ts79', team=self.mine)
+        self.their_cat = Category.objects.create(
+            title='Technical Services', slug='ts80', team=self.theirs)
+        self.shared_cat = Category.objects.create(
+            title='Annexures', slug='shared')
+
+        make_file(self.my_cat, 'Mine')
+        make_file(self.their_cat, 'Theirs')
+        make_file(self.shared_cat, 'Shared')
+        make_file(None, 'Loose')
+
+        Meeting.objects.create(
+            title='My sitting', starts_at=timezone.now(),
+            team=self.mine)
+
+    def test_superuser_sees_everything(self):
+        admin = make_user('admin', is_staff=True, is_superuser=True)
+        payload = document_health(admin)
+
+        self.assertEqual(payload['scope'], 'all')
+        self.assertEqual(payload['totals']['documents'], 4)
+        self.assertEqual(payload['health']['unfiled_documents'], 1)
+        self.assertIsNotNone(payload['unassigned'])
+
+    def test_committee_owner_sees_only_their_committee(self):
+        payload = document_health(self.owner)
+
+        self.assertEqual(payload['scope'], 'committee')
+        self.assertEqual(payload['totals']['documents'], 1)  # 'Mine' only
+        self.assertEqual(payload['totals']['meetings'], 1)
+        slugs = [row['team_slug'] for row in payload['coverage']]
+        self.assertEqual(slugs, ['sec79'])
+
+    def test_scoped_owner_cannot_see_another_committees_documents(self):
+        payload = document_health(self.owner)
+        titles = [row['file_title'] for row in payload['recent_uploads']]
+        self.assertNotIn('Theirs', titles)
+
+    def test_unfiled_is_not_applicable_for_a_scoped_viewer(self):
+        """0 would claim "you have no unfiled documents"; the honest answer is
+        that the figure is global and therefore withheld."""
+        payload = document_health(self.owner)
+
+        self.assertIsNone(payload['health']['unfiled_documents'])
+        self.assertIsNone(payload['unassigned'])
+
+    def test_shared_documents_belong_to_no_committee(self):
+        """A document with no team and no team-scoped folder is portal-wide,
+        so it must not inflate any committee's figure."""
+        payload = document_health(self.owner)
+        self.assertEqual(payload['totals']['documents'], 1)
+
+    def test_plain_member_has_no_scope(self):
+        scope = HealthScope(self.member)
+        self.assertFalse(scope.is_global)
+        self.assertEqual(scope.team_ids, set())
+
+    def test_health_scope_reports_its_label(self):
+        admin = make_user('admin2', is_staff=True, is_superuser=True)
+        self.assertEqual(HealthScope(admin).label, 'all')
+        self.assertEqual(HealthScope(self.owner).label, 'committee')
 
 
 @override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT)
@@ -203,23 +304,69 @@ class DocumentHealthEndpointTests(APITestCase):
         self.admin = make_user('admin', is_staff=True, is_superuser=True)
         self.alice = make_user('alice')
 
+        self.team = Team.objects.create(name='Section 79', slug='sec79')
+        self.owner = make_user('owner')
+        Membership.objects.create(
+            team=self.team, user=self.owner, role=Membership.Role.OWNER,
+        )
+        self.admin_member = make_user('committee_admin')
+        Membership.objects.create(
+            team=self.team, user=self.admin_member,
+            role=Membership.Role.ADMIN,
+        )
+        self.plain = make_user('plain')
+        Membership.objects.create(
+            team=self.team, user=self.plain, role=Membership.Role.MEMBER,
+        )
+
     def test_requires_authentication(self):
         response = self.client.get('/api/admin/stats/document-health/')
         self.assertEqual(response.status_code, 401)
 
-    def test_rejects_non_staff(self):
+    def test_rejects_user_without_membership(self):
         self.client.force_authenticate(self.alice)
         response = self.client.get('/api/admin/stats/document-health/')
         self.assertEqual(response.status_code, 403)
 
-    def test_staff_receives_the_report(self):
+    def test_rejects_plain_committee_member(self):
+        """Viewing the committee is not the same as being responsible for it."""
+        self.client.force_authenticate(self.plain)
+        response = self.client.get('/api/admin/stats/document-health/')
+        self.assertEqual(response.status_code, 403)
+
+    def test_committee_owner_is_allowed_and_scoped(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.get('/api/admin/stats/document-health/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scope'], 'committee')
+        slugs = [row['team_slug'] for row in response.data['coverage']]
+        self.assertEqual(slugs, ['sec79'])
+
+    def test_committee_admin_is_allowed(self):
+        self.client.force_authenticate(self.admin_member)
+        response = self.client.get('/api/admin/stats/document-health/')
+        self.assertEqual(response.status_code, 200)
+
+    def test_staff_receives_the_full_report(self):
         self.client.force_authenticate(self.admin)
         response = self.client.get('/api/admin/stats/document-health/')
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scope'], 'all')
         for key in ('totals', 'health', 'coverage', 'recent_uploads',
                     'unassigned', 'download_history_since'):
             self.assertIn(key, response.data)
+
+    def test_log_endpoints_stay_staff_only(self):
+        """Download/upload logs expose every user's activity portal-wide, so
+        a committee owner must not reach them."""
+        self.client.force_authenticate(self.owner)
+        for path in ('/api/admin/stats/downloads/',
+                     '/api/admin/stats/uploads/',
+                     '/api/admin/stats/summary/'):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 403)
 
     def test_report_never_leaks_cms_credentials(self):
         self.client.force_authenticate(self.admin)

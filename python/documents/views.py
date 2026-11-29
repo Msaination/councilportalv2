@@ -27,7 +27,8 @@ except ImportError:  # e.g. Windows without libmagic installed
 
 from accounts.models import UserProfile, get_active_team
 from accounts.permissions import (
-    CanManageContent, CanShareFiles, PasswordChangeRequired,
+    CanManageContent, CanShareFiles, CanViewDocumentHealth,
+    PasswordChangeRequired,
 )
 
 from . import health
@@ -690,6 +691,19 @@ class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
         permissions.IsAdminUser, PasswordChangeRequired,
     ]
 
+    def get_permissions(self):
+        """`document-health` is also open to committee owners, who receive a
+        report scoped to their own committees. The log endpoints stay
+        staff-only: they expose every user's activity across the portal.
+        """
+        if getattr(self, 'action', None) == 'document_health':
+            return [
+                permissions.IsAuthenticated(),
+                CanViewDocumentHealth(),
+                PasswordChangeRequired(),
+            ]
+        return super().get_permissions()
+
     @action(detail=False, methods=['get'], url_path='downloads')
     def downloads(self, request):
         qs = DownloadLog.objects.select_related('file', 'user').all()
@@ -727,8 +741,11 @@ class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
         Document Management is the core of ECoP; complaints are an
         integration layered on top. This endpoint reads only documents,
         categories, and meetings — never the CMS.
+
+        The report is scoped to the caller: staff see the whole portal,
+        committee owners see only their committees.
         """
-        return Response(health.document_health())
+        return Response(health.document_health(request.user))
 
 
 # ─── Session auth helpers ────────────────────────────────────
@@ -761,6 +778,15 @@ def current_user(request):
                 request.user.is_superuser or
                 request.user.has_perm('accounts.edit_employee_numbers')),
             'manage_access': request.user.is_superuser,
+            # Staff see the whole portal's Document Management health;
+            # committee owners see their own slice. Mirrors
+            # accounts.permissions.CanViewDocumentHealth.
+            'view_document_health': (
+                request.user.is_staff or
+                request.user.is_superuser or
+                request.user.team_memberships.filter(
+                    role__in=('owner', 'admin'),
+                ).exists()),
         },
         'must_change_password': profile.must_change_password,
         'active_team': ({
