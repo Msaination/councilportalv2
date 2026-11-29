@@ -800,7 +800,16 @@ class TeamIsolationTests(TeamApiTestCase):
     def test_team_content_is_hidden_from_other_teams(self):
         self.assertTrue(self.file_a.can_view(self.owner))
         self.assertFalse(self.file_a.can_view(self.outsider))
-        self.assertTrue(self.legacy_file.can_view(self.outsider))
+
+    def test_ungranted_content_is_hidden_from_everyone_but_superuser(self):
+        """Least privilege: a folder that names no audience opens for nobody.
+
+        `legacy` predates team scoping and has no team and no allowlist, so
+        it is closed rather than open — the failure mode of forgetting to
+        restrict something must be denial, not disclosure.
+        """
+        self.assertFalse(self.legacy_file.can_view(self.owner))
+        self.assertFalse(self.legacy_file.can_view(self.outsider))
 
     def test_file_api_404_across_teams(self):
         self.client.force_authenticate(self.outsider)

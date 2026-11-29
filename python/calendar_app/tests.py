@@ -185,6 +185,7 @@ class MeetingApiTests(APITestCase):
         from documents.models import Category, StoredFile
 
         category = Category.objects.create(title='Agenda', slug='agenda')
+        category.access_users.add(self.alice)
         file_obj = StoredFile.objects.create(
             category=category, title='Agenda PDF', slug='agenda-pdf',
             storage=StoredFile.StorageKind.EXTERNAL,
@@ -213,6 +214,8 @@ class MeetingApiTests(APITestCase):
         from documents.models import Category, StoredFile
 
         category = Category.objects.create(title='Pack', slug='pack')
+        # Folders are denied by default; name the reader this test relies on.
+        category.access_users.add(self.alice)
         agenda = StoredFile.objects.create(
             category=category, title='Agenda', slug='agenda-2',
             storage=StoredFile.StorageKind.EXTERNAL,

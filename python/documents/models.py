@@ -31,8 +31,14 @@ def _acl_chain(obj):
     """Yield *obj* then every enclosing folder, nearest first."""
     seen = set()
     current = obj
-    while current is not None and current.pk not in seen:
-        seen.add(current.pk)
+    while current is not None:
+        # Keyed on model *and* pk: a file and a folder routinely share an id
+        # (separate tables, separate sequences), and deduplicating on pk
+        # alone would cut the chain off at the file.
+        key = (current._meta.label_lower, current.pk)
+        if key in seen:
+            break
+        seen.add(key)
         yield current
         current = _enclosing_node(current)
 
@@ -71,9 +77,12 @@ def _nearest_acl(obj):
 def _can_view(obj, user):
     """Return True if *user* is allowed to view *obj* (Category or StoredFile).
 
-    Rules are inherited down the folder tree, so a restriction placed on
-    SECTION 79 also covers SECTION 79 / Technical Services, and one placed on
-    a single subfolder covers only that subfolder's branch.
+    Least privilege: nothing is visible until something grants it. A folder
+    must name an audience — its committee, an allowed group, or named people
+    — before any non-superuser can open it. Rules are inherited down the
+    folder tree, so a permission stated on SECTION 79 also covers
+    SECTION 79 / Technical Services, and one stated on a single subfolder
+    covers only that subfolder's branch.
     """
     if user.is_superuser:
         return True
@@ -81,6 +90,12 @@ def _can_view(obj, user):
         return False
 
     team_id, group_ids, user_ids = _nearest_acl(obj)
+
+    # Deny by default: a folder that names nobody grants nobody. Silence is
+    # not consent — a newly created folder is closed until an administrator
+    # says who it is for.
+    if team_id is None and not group_ids and not user_ids:
+        return False
 
     # Naming people is the most specific statement a folder can make, so it
     # outranks the committee it would otherwise inherit: a confidential
@@ -114,7 +129,9 @@ class Category(models.Model):
     description = models.TextField(blank=True)
     image = models.ImageField(upload_to='categories/', blank=True)
 
-    # Multi-tenancy — blank means visible to every authenticated user
+    # Multi-tenancy — the committee that owns this folder. Empty means the
+    # folder inherits its parent's committee; a folder with no committee and
+    # no access groups or users is closed to everyone but superusers.
     team = models.ForeignKey(
         'accounts.Team', null=True, blank=True, on_delete=models.CASCADE,
         related_name='categories',
@@ -185,7 +202,9 @@ class StoredFile(models.Model):
     slug = models.SlugField(unique=True)
     description = models.TextField(blank=True)
 
-    # Multi-tenancy — blank means visible to every authenticated user
+    # Multi-tenancy — the committee that owns this file. Empty means the
+    # containing folder decides; an unfiled document with no access groups
+    # or users is closed to everyone but superusers.
     team = models.ForeignKey(
         'accounts.Team', null=True, blank=True, on_delete=models.CASCADE,
         related_name='files',

@@ -60,10 +60,18 @@ class PortalTestCase(APITestCase):
         self.admin = make_user('admin', is_staff=True, is_superuser=True)
         self.alice = make_user('alice')
         self.bob = make_user('bob')
+        # Belongs to nothing and is named by nothing: the default-deny benchmark.
+        self.outsider = make_user('outsider')
         self.council_group = Group.objects.create(name='Councillors')
         self.alice.groups.add(self.council_group)
+        # Access is denied by default, so even the "public" shelf has to name
+        # who may read it. This group is that grant.
+        self.members_group = Group.objects.create(name='Portal members')
+        self.alice.groups.add(self.members_group)
+        self.bob.groups.add(self.members_group)
 
         self.public_cat = Category.objects.create(title='Public', slug='public')
+        self.public_cat.access_groups.add(self.members_group)
         self.restricted_cat = Category.objects.create(
             title='Restricted', slug='restricted',
         )
@@ -95,7 +103,21 @@ class PortalTestCase(APITestCase):
 
 
 class AclRuleTests(PortalTestCase):
-    def test_unrestricted_object_is_visible_to_authenticated_users(self):
+    def test_folder_naming_nobody_is_denied_by_default(self):
+        """Least privilege: silence is not consent."""
+        ungranted = Category.objects.create(
+            title='Ungranted', slug='ungranted')
+        self.assertFalse(ungranted.can_view(self.bob))
+        self.assertFalse(ungranted.can_view(self.alice))
+        self.assertTrue(ungranted.can_view(self.admin))
+
+    def test_file_in_an_ungranted_folder_is_denied(self):
+        ungranted = Category.objects.create(
+            title='Ungranted', slug='ungranted-2')
+        document = self.make_file(ungranted, 'ungranted-doc')
+        self.assertFalse(document.can_view(self.bob))
+
+    def test_naming_a_group_opens_the_folder(self):
         self.assertTrue(self.public_file.can_view(self.bob))
 
     def test_unpublished_object_is_hidden_except_from_superuser(self):
@@ -115,10 +137,17 @@ class AclRuleTests(PortalTestCase):
         self.assertFalse(self.restricted_cat.can_view(self.bob))
         self.assertFalse(self.restricted_file.can_view(self.bob))
 
-    def test_root_file_without_category_is_visible(self):
+    def test_unfiled_document_is_denied_by_default(self):
         root_file = self.make_file(None, 'root-file')
-        self.assertTrue(root_file.can_view(self.bob))
+        self.assertFalse(root_file.can_view(self.bob))
+        self.assertTrue(root_file.can_view(self.admin))
         self.assertIsNone(root_file.category)
+
+    def test_unfiled_document_naming_a_group_is_visible_to_it(self):
+        root_file = self.make_file(None, 'root-file-2')
+        root_file.access_groups.add(self.members_group)
+        self.assertTrue(root_file.can_view(self.bob))
+        self.assertFalse(root_file.can_view(self.outsider))
 
     def test_deleting_category_detaches_files_instead_of_deleting(self):
         self.restricted_cat.delete()
@@ -176,10 +205,11 @@ class CommitteeFolderIsolationTests(PortalTestCase):
         document = self.make_file(self.ethics_child, 'nested-minutes')
         self.assertFalse(document.can_view(self.outsider))
 
-    def test_unscoped_folder_stays_open(self):
-        """LIBRARY holds council-wide reference material, not committee
-        business, so it remains visible to everyone."""
-        self.assertTrue(self.library.can_view(self.outsider))
+    def test_unscoped_folder_is_denied_by_default(self):
+        """LIBRARY has neither a committee nor an allowlist, so under least
+        privilege it is closed until an administrator names its audience."""
+        self.assertFalse(self.library.can_view(self.outsider))
+        self.assertFalse(self.library.can_view(self.member))
 
     def test_locked_folder_404s_for_a_non_member(self):
         self.client.force_authenticate(self.outsider)
@@ -217,8 +247,6 @@ class SectionFolderAclTests(PortalTestCase):
         super().setUp()
         self.section_79 = Team.objects.create(name='SECTION 79')
         self.section_80 = Team.objects.create(name='SECTION 80')
-
-        self.outsider = make_user('outsider')
 
         self.member_79 = make_user('member79')
         Membership.objects.create(team=self.section_79, user=self.member_79)
@@ -524,6 +552,8 @@ class UploadApiTests(PortalTestCase):
 
     def test_root_filter_lists_only_uncategorised_files(self):
         root_file = self.make_file(None, 'loose-file')
+        # Unfiled documents are denied by default; name this one's reader.
+        root_file.access_groups.add(self.members_group)
         self.client.force_authenticate(self.bob)
         response = self.client.get('/api/files/?category=root')
         ids = {f['id'] for f in results(response)}
