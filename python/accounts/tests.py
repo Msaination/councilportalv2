@@ -823,9 +823,13 @@ class TeamIsolationTests(TeamApiTestCase):
         slugs = {c['slug'] for c in results(self.client.get('/api/categories/'))}
         self.assertNotIn('cat-a', slugs)
 
-    def test_upload_assigns_active_team(self):
-        # Uploading requires a superuser, so the actor must be an admin to
-        # exercise the team-assignment behaviour under test.
+    def test_upload_does_not_infer_a_committee(self):
+        """A document's committee is an administrative decision.
+
+        Uploading while working in a committee must not silently mark the
+        document as that committee's property — the folder's scoping governs
+        until an administrator assigns one.
+        """
         staff_owner = make_user('staffowner', is_staff=True, is_superuser=True)
         grant(staff_owner, 'view_teams')
         Membership.objects.create(
@@ -843,7 +847,9 @@ class TeamIsolationTests(TeamApiTestCase):
         }, format='multipart')
         self.assertEqual(response.status_code, 201)
         uploaded = StoredFile.objects.get(title='Team Notes')
-        self.assertEqual(uploaded.team, self.team_a)
+        self.assertIsNone(uploaded.team)
+        # The folder still scopes it, so committee isolation is unaffected.
+        self.assertFalse(uploaded.can_view(self.outsider))
 
 
 @override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT, AUTHENTIK_API_URL='')

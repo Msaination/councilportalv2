@@ -498,7 +498,10 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             local_file=file_obj,
             mime_type=meta['mime_type'][:100],
             filesize=meta['filesize'],
-            team=get_active_team(request.user),
+            # No committee is inferred from the uploader: a document belongs
+            # to the committee an administrator says it belongs to, and the
+            # folder's own scoping applies until then.
+            team=None,
             owner=request.user,
             is_published=True,
         )

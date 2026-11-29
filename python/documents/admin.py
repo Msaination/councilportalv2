@@ -92,9 +92,13 @@ class CategoryAdmin(admin.ModelAdmin):
 @admin.register(StoredFile)
 class StoredFileAdmin(admin.ModelAdmin):
     form = StoredFileAdminForm
-    list_display = ('title', 'category', 'storage', 'filesize',
+    # `team` is listed and filterable because committee ownership of a
+    # document is an administrative decision, never inferred from whoever
+    # uploaded it.
+    list_display = ('title', 'category', 'team', 'storage', 'filesize',
                     'mime_type', 'is_published', 'download_count', 'created')
-    list_filter = ('storage', 'is_published', 'category', 'created')
+    list_filter = ('team', 'storage', 'is_published', 'category', 'created')
+    list_select_related = ('category', 'team')
     search_fields = ('title', 'slug', 'description')
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')

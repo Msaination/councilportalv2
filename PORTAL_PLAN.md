@@ -78,16 +78,25 @@ Login (AuthN) → Identity (User)
 
 ### Decision order (single source of truth)
 
-Every category/file read in `python/documents/models.py` runs:
+Every category/file read in `python/documents/models.py` runs the same helper.
+ACLs are resolved from the nearest folder that declares one, so a subfolder can
+be tighter — or reassigned — without touching its parent:
 
 ```
-1. superuser?                  → allow
-2. is_published?               → else deny
-3. object.team is set?         → user must be a member of that team
-4. user whitelisted on object? → allow
-5. object has access_groups?   → user must be in ≥1 of them
-6. otherwise                   → allow (all members of the team)
+1. superuser?                          → allow
+2. is_published?                       → else deny
+3. resolve nearest ACL up the chain    → team, groups, users
+4. none of the three named?            → deny (least privilege)
+5. user named in access_users?         → allow
+6. team set and user not a member?     → deny
+7. no user/group allowlist?            → allow (the whole committee)
+8. user in an allowed group?           → allow, else deny
 ```
+
+Each dimension is inherited independently: a folder that names a team but no
+groups keeps whatever groups its ancestors named, and vice versa. A subfolder's
+own `team` **replaces** the inherited one; a subfolder's allowlist **stacks** on
+top of it.
 
 Then:
 
@@ -103,36 +112,40 @@ Then:
 Effective rules:
 
 ```
-can_view  = superuser OR (published AND in_team AND folder_acl AND file_acl)
+can_view  = superuser
+          OR (published AND granted_by_nearest_acl)
 can_share = (superuser OR share_files) AND category.is_shareable AND can_view
 can_admin = superuser OR membership.role ∈ {owner, admin}
 ```
 
 ### Worked example
 
-Setup: Team **Emalahleni Council**; groups `Councillors`, `Councillors-Finance`; folder
-`Council Meetings/Annexures` limited to `Councillors-Finance` with `is_shareable=False`.
+Setup: teams **COUNCIL** ← **SECTION 79** ← **Technical Services**; folders
+`SECTION 79` (team SECTION 79) and `SECTION 79 / Corporate Services` (team
+SECTION 79, `access_users = [admin]`).
 
-| Step | alice (Finance group) | bob (Councillors) | carol (other team) |
+| Step | alice (SECTION 79) | admin (superuser) | carol (COUNCIL only) |
 |---|---|---|---|
 | Authenticated | ✅ | ✅ | ✅ |
 | Published | ✅ | ✅ | ✅ |
-| Team member | ✅ | ✅ | ❌ → **404** |
-| Category ACL | ✅ | ❌ → **404** | — |
-| Result | **sees it** | **404** | **404** |
+| `SECTION 79` | ✅ member | ✅ superuser | ❌ → **404** |
+| `SECTION 79 / Technical Services` | ✅ inherits team | ✅ | ❌ → **404** |
+| `SECTION 79 / Corporate Services` | ❌ named users only → **404** | ✅ | — |
 
-alice's attempt to create a share link → **403**, even with `share_files`, because the category is not shareable.
+carol is a member of the *parent* committee, which grants nothing: the hierarchy
+records reporting lines, not access.
 
 ### Modelling subgroups
 
 Django groups are **flat** — there is no native nesting. Use:
 
-- **Folder hierarchy** → the Category tree (`Council Meetings > Annexures > 2026 Budget`).
-- **Role hierarchy** → separate flat groups (`Councillors`, `Councillors-Finance`, `Councillors-Finance-Budget`).
-- **Access inheritance** → grant groups on the highest folder possible; the cascade reaches files. Add users to every group whose access they need.
+- **Folder hierarchy** → the Category tree (`SECTION 79 > Technical Services > 2026 Budget`).
+- **Committee hierarchy** → `Team.parent` (COUNCIL > SECTION 79). Organisational only.
+- **Role hierarchy** → separate flat groups (`Councillors`, `Councillors-Finance`).
+- **Access inheritance** → grant on the highest folder possible; rules inherit down the tree, and a subfolder may narrow them.
 - A true nested-group model would require a new `GroupHierarchy` model — only if committees outgrow flat groups.
 
-Rule of thumb: **hierarchy lives in the folder tree, not in the group tree.**
+Rule of thumb: **hierarchy lives in the folder tree and the committee tree, not in the group tree.**
 
 ### Who configures what
 
@@ -144,16 +157,31 @@ Rule of thumb: **hierarchy lives in the folder tree, not in the group tree.**
 | Grant `view_teams` / `share_files` | Superadmin | `/dashboard/access` |
 | Create teams, add/remove members, switch workspace | Superadmin, team owner/admin | `/dashboard/team` |
 | Set folder visibility, mark confidential (`is_shareable`) | Superadmin | Django admin → Categories |
+| Assign a document's committee (`team`) | Superadmin | Django admin → Files |
 | Create share links for non-confidential assets | Anyone with `share_files` | Asset detail page |
 
 ### Caveats
 
-1. **`active_team` is a default, not a restriction.** Reads use the union of a user's team memberships; uploads use the active team. To enforce "one workspace at a time", compare against `get_active_team(user)` in `_can_view`.
-2. **Legacy `team = NULL` content is visible to every authenticated user** — assign existing content to a team for full isolation.
-3. **No ACL on a category = visible to all members of that team.**
-4. **Individual whitelist (`access_users`) beats group restriction.**
-5. **Share links are bearer tokens** — revoke them from `/dashboard/shared`; disabling `is_shareable` kills existing links immediately.
-6. **`is_staff` sees global statistics; `is_superuser` bypasses ACL and manages access** — keep the two distinct.
+1. **Access is denied by default.** A folder or unfiled document that names no
+   committee, group or user is invisible to everyone but superusers. The "PORTAL
+   LIBRARY" root and its `Councillor's Pack` child are in exactly this state and
+   are closed to councillors until an audience is named.
+2. **Committees nest, but nesting grants nothing.** `accounts.Team.parent` records
+   reporting lines (SECTION 79 and SECTION 80 sit under COUNCIL). Membership of a
+   parent does not open a child's documents — folder ACLs stay authoritative.
+3. **`active_team` is a workspace selector, not a permission.** Reads use the
+   union of a user's memberships; uploads no longer copy the active team onto the
+   file at all.
+4. **Uploaded files start with no committee.** An administrator assigns one in
+   Django admin; until then the folder decides visibility.
+5. **Individual whitelist (`access_users`) beats every other rule except superuser**
+   — including committee membership. Naming someone is how you let a non-member in.
+6. **Share links are bearer tokens** — revoke them from `/dashboard/shared`;
+   disabling `is_shareable` kills existing links immediately.
+7. **`is_staff` sees global statistics; `is_superuser` bypasses ACL and manages
+   access** — keep the two distinct.
+8. **A committee cannot be its own ancestor.** `Team.clean()` and the API
+   serializer both reject cycles; deleting a parent promotes its sub-committees.
 
 ### Rules that keep it coherent
 
@@ -204,6 +232,16 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Roster import | `manage.py import_councillors` (MP312 CSV, idempotent, `--dry-run`/`--update-existing`/`--group`); `manage.py backfill_identity_data` for NULL placeholders | ✅ Complete |
 | SSO gating | Public `GET /api/auth/config/`; login page shows the SSO button only when OIDC is configured. Authentik deferred, not deleted | ✅ Complete |
 | Default password | `settings.DEFAULT_NEW_USER_PASSWORD` (env-overridable) = `#ECOP26-31`; forced change on first login | ✅ Complete |
+| Committee folder scoping | Migration `0011_scope_committee_folders` binds 9 committee folders to their committee; LIBRARY + Councillor's Pack left unscoped | ✅ Complete |
+| Team inheritance down the folder tree | `_acl_chain`/`_nearest_acl` walk the folder chain, resolving team/groups/users from the nearest folder that declares one | ✅ Complete |
+| Fine-grained subfolder ACL | A subfolder's own team **replaces** the inherited one (branch reassignment); a group/user allowlist **stacks** on top. Tests model SECTION 79 vs SECTION 80 | ✅ Complete |
+| Exclusive allowlists | Naming users or groups makes a folder exclusive — committee membership alone no longer opens `SECTION 79 / Corporate Services` | ✅ Complete |
+| Deny by default | A folder or unfiled document naming nobody is visible only to superusers. Least privilege, fail-closed | ✅ Complete |
+| Committee hierarchy | `accounts.Team.parent` (self-FK, `SET_NULL`), `ancestors`/`descendant_ids`/cycle guard; SECTION 79 + SECTION 80 nest under COUNCIL. Organisational only — grants no document access | ✅ Complete |
+| Calendar ACL gating | `MeetingSerializer` adds `can_open_folder` and filters `attachments`/`file` through `StoredFile.can_view`; dates and times stay visible, records do not | ✅ Complete |
+| Locked-folder UI | Soft-red tiles for restricted folders (dashboard + subfolders + tree), soft-green for open ones; locked children listed with `can_view:false` and zero counts | ✅ Complete |
+| Upload team assignment | `StoredFile.team` is no longer inferred from the uploader or active workspace; an administrator assigns it in Django admin | ✅ Complete |
+| Tests | 235 backend tests (`accounts` 82, `documents` 110, `calendar_app` 23, `complaints` 20) | ✅ Complete |
 
 ### Running Services
 
@@ -279,6 +317,9 @@ class StoredFile(models.Model):
     title = models.CharField(max_length=255)
     slug = models.SlugField(unique=True)           # auto-suffixed on collision
     description = models.TextField(blank=True)
+    # Set by an administrator, never inferred from the uploader.
+    team = models.ForeignKey('accounts.Team', null=True, blank=True,
+                             on_delete=models.CASCADE, related_name='files')
     storage = models.CharField(choices=StorageKind.choices, default=StorageKind.LOCAL)
     local_file = models.FileField(upload_to='files/%Y/%m/', blank=True)
     external_url = models.URLField(blank=True)     # file on external server
@@ -321,33 +362,70 @@ class UploadLog(models.Model):
     action = choices: created / replaced
 ```
 
-### 2.2 ACL rules (Phoca-style)
+### 2.2 ACL rules — deny by default, inherited down the tree
 
-Enforced in a single helper used by every endpoint:
+Enforced in one helper, `documents/models.py::_can_view`, used by every endpoint
+and by the admin. Nothing is visible until something grants it.
 
 ```python
-def can_access(obj, user) -> bool:
+def _can_view(obj, user) -> bool:
     if user.is_superuser: return True
     if not obj.is_published: return False
-    if obj.access_users.filter(pk=user.pk).exists(): return True
-    if obj.access_groups.exists() and not obj.access_groups
-            .filter(pk__in=user.groups.all()).exists(): return False
-    return True
+
+    team_id, group_ids, user_ids = _nearest_acl(obj)   # nearest folder wins
+
+    # Deny by default — a folder that names nobody grants nobody
+    if team_id is None and not group_ids and not user_ids:
+        return False
+
+    if user_ids and user.pk in user_ids:               # named people outrank
+        return True
+    if team_id is not None and not is_member(user, team_id):
+        return False
+
+    # A folder that names users/groups is exclusive: committee is not enough
+    if not user_ids and not group_ids:
+        return True
+    return bool(group_ids) and user_in_any_group(user, group_ids)
 ```
 
-- No ACL set → public (to authenticated portal users).
-- Groups/users set → whitelist only.
-- Category ACL **cascades**: a file is visible only if the user can access the
-  category **and** the file.
-- Team isolation: objects with a `team` are visible only to that team's members;
-  blank team means shared with every authenticated user.
+**Precedence:** superuser → named user → committee membership → group allowlist.
+
+**Inheritance (least surprise, most specific wins):**
+- `_acl_chain()` walks the object, then every enclosing folder, nearest first.
+  Cycle-safe: keyed on `(model, pk)`, because a file and a folder routinely
+  share an id.
+- `_nearest_acl()` resolves **each dimension separately** — team, groups, users
+  — from the nearest node that declares it. What a folder states applies; what
+  it omits is inherited.
+- A subfolder's own `team` **replaces** the inherited one rather than merging,
+  so a single branch can be handed to another committee (SECTION 79 / Handover
+  → SECTION 80) without SECTION 79 keeping a key to it.
+- A group/user allowlist on a subfolder **stacks on top** of the inherited
+  committee, so it can be tighter than its parent.
+- Files keep a conservative double check: the folder chain always governs and a
+  file's own ACL can only narrow it, never escape it.
+
+**Consequences worth knowing:**
+- A newly created folder or unfiled document is invisible to every
+  non-superuser until an administrator names an audience. Forgetting to
+  restrict now fails closed instead of disclosing.
+- `total_file_count` is summed from readable files only — a reserved branch
+  never inflates the count on the folder above it.
+- Locked children are still listed (`can_view: false`, empty subtree, zero
+  counts) so the UI can show them as locked rather than have them vanish.
+
+**Uploads carry no committee of their own.** `StoredFile.team` is set by an
+administrator, never inferred from the uploader or the active workspace; until
+it is set, the containing folder's scoping governs.
+
 - Share links require the `documents.share_files` capability, **and** the file's
   category must have `is_shareable=True`. Confidential folders such as
   "Annexures" should be marked non-shareable; existing links die immediately.
 - Capabilities (`accounts.view_teams`, `documents.share_files`) are granted only
   by the superadmin via `/dashboard/access` or Django admin.
 - Django groups double as council roles: `Councillors`, `TopManagement`,
-  `Admin`. No `Public` group — authenticated users without explicit ACL restrictions are treated as public to published content.
+  `Admin`, `Other`.
 
 ### 2.3 File type handling (preview / play / download)
 
@@ -896,16 +974,18 @@ trigger is chosen later.
 
 ## 8. Immediate Next Steps
 
-1. **Seed the councillor roster** — `tmp/MP312.csv` is ready (71 rows, wards 1–36
-   contiguous). Back up the database first, then:
-   ```bash
-   cp python/db.sqlite3 python/db.sqlite3.pre-seed
-   python manage.py import_councillors ../tmp/MP312.csv --group Councillors --dry-run
-   python manage.py import_councillors ../tmp/MP312.csv --group Councillors
+1. **Name an audience for the unscoped library folders** — `libray` and
+   `councillors-pack` (17 documents) name no committee, group or user, so under
+   deny-by-default they are closed to every councillor. Either give `libray` the
+   `COUNCIL` team or add the `Councillors` group:
+   ```python
+   Category.objects.get(slug='libray').access_groups.add(
+       Group.objects.get(name='Councillors'))
    ```
-   Remember: Authentik provisioning is inactive (no token), so these accounts are
-   Django-only until `provision_authentik_users` is run.
-2. **Meeting Archive v1** — implement §7 (fields, folder creation, ACL copy, link, guards).
+2. **Decide whether committee nesting should widen access** — currently
+   membership of COUNCIL does not open SECTION 79's documents. Widening it is a
+   change in `_can_view`, not in the hierarchy itself.
+3. **Meeting Archive v1** — implement §7 (fields, folder creation, ACL copy, link, guards).
 3. **Production Docker** — fix the frontend image build (pnpm build-script approval) and run `docker compose up -d --build`.
 4. **CI/CD** — GitHub Actions running `python manage.py test` and the Next.js build.
 5. **S3 storage** — swap local media for `django-storages` + `boto3` when needed (also unblocks §7.4.6).
@@ -923,3 +1003,5 @@ trigger is chosen later.
 | `author_name` in replies | Shows `Staff` / `User`, not a real name | CMS `select` exposes no author |
 | Frontend password constant | Duplicates `settings.DEFAULT_NEW_USER_PASSWORD` | Backend is authoritative; keep in sync |
 | Backfill placeholders | Sequential and guessable (`0820000011` = user 11) | Dev/staging only — replace with real numbers |
+| `libray` / `councillors-pack` closed | 17 documents unreachable by councillors | Deny-by-default consequence — needs an audience named (§8.1) |
+| Reassigned branch keeps no trace | No audit of who moved SECTION 79 / Handover to SECTION 80 | Django admin `LogEntry` only; a proper audit log is future work |

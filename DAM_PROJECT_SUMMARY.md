@@ -1,9 +1,9 @@
 # ECOP — Emalahleni Council Portal — Development Summary
 
-**Date:** 25 November 2026  
+**Date:** 29 November 2026  
 **Project:** ECOP — Emalahleni Council Portal  
-**Developer:** GitHub Copilot (Poolside: Laguna S 2.1)  
-**Status:** MVP + Access Control, Profiles, Calendar, Mobile UI & Councillor Identity — Ready for Production Hardening
+**Developer:** GitHub Copilot (Particle AI: Particle-1)  
+**Status:** MVP + Least-Privilege Access Control, Committee Hierarchy, Calendar & Complaints — Ready for Production Hardening
 
 ---
 
@@ -187,7 +187,7 @@ Both servers are currently running:
 
 ---
 
-## 5. Next Steps (Updated 25 November 2026)
+## 5. Next Steps (Updated 29 November 2026)
 
 ### Completed: Multi-Tenancy (Accounts App)
 Delivered: `Team`, `Membership`, and `UserProfile` models; team-scoped categories/files; active-workspace switching; team member management UI.
@@ -198,19 +198,25 @@ Delivered: `SharedLink` (expiry + PBKDF2 password), public `/share/<token>` page
 ### Completed: Councillor roster import (see §9)
 Delivered: gazette identity fields, unique `cell_number` / `employee_number` / `email`, `import_councillors`, `backfill_identity_data`, and `tmp/MP312.csv` (71 councillors).
 
+### Completed: Roster seeded
+All **71 councillors** imported. Usernames are `surname + initials` (e.g. `britsajb`); the Django admin lists **surname before first name**. First login forces a password change.
+
+### Completed: Least-privilege access control (see §10)
+Delivered: inherited folder ACL, fine-grained subfolder scoping, exclusive allowlists, deny-by-default, calendar record gating, committee hierarchy, and a locked-folder UI.
+
 ### Completed: SSO gating (see §9)
 Delivered: public `GET /api/auth/config/`; the login page shows the SSO button only when OIDC is configured. Authentik is deferred, not removed.
 
-### Priority 1: Seed the councillor roster
-```bash
-cp python/db.sqlite3 python/db.sqlite3.pre-seed
-cd python
-python manage.py import_councillors ../tmp/MP312.csv --group Councillors --dry-run
-python manage.py import_councillors ../tmp/MP312.csv --group Councillors
+### Priority 1: Name an audience for the unscoped library folders
+`libray` and `councillors-pack` (17 documents) name no committee, group or user, so
+deny-by-default closes them to every councillor. Either give the root the
+`COUNCIL` team or add the `Councillors` group:
+```python
+Category.objects.get(slug='libray').access_groups.add(
+    Group.objects.get(name='Councillors'))
 ```
-- 71 users, forced password change on first login
-- Emails absent — to be joined from an HR roster later
-- Authentik provisioning is inactive until `AUTHENTIK_ADMIN_TOKEN` is set
+Then decide whether committee nesting should widen document access (today it
+does not).
 
 ### Priority 2: Production Docker Deployment
 ```bash
@@ -235,7 +241,7 @@ docker compose up -d --build
 - GitHub Actions: run the backend suite and the Next.js build on every push.
 
 ### Priority 6: Advanced Features
-- Activity feed (audit trail of all actions)
+- Activity feed (audit trail of all actions — would also cover ACL branch reassignment)
 - Bulk upload + ZIP extraction
 - File versioning (history of replaced files)
 - Search (full-text search via PostgreSQL `tsvector`)
@@ -421,7 +427,146 @@ curl -X POST http://127.0.0.1:8000/api/files/upload/ \
 
 ---
 
-## 10. Repository & Branching
+## 10. Progress Update — 29 November 2026
+
+The day's work was almost entirely **access control**. The portal shipped with a
+Phoca-style ACL that was permissive by construction: anything not explicitly
+restricted was readable by every signed-in user. That is backwards for a council
+document repository, so the model was rebuilt — inheritance, then exclusivity,
+then default-deny — and the UI was taught to show what it cannot open.
+
+### Folder scoping (shipped)
+
+- Migration `documents/0011_scope_committee_folders` binds the nine committee
+  folders to their matching team. `PORTAL LIBRARY` and `Councillor's Pack` were
+  deliberately left unscoped.
+- Before this, **every** folder had `team = NULL` and was open to all users.
+- `CategoryTreeSerializer.total_file_count` is now a `SerializerMethodField`
+  returning the number of *readable* files. The old `get_total_file_count`
+  existed but was never wired up, so the raw recursive count — including locked
+  branches — was leaking volume.
+
+### ACL rebuilt: inheritance, fine-grained subfolders (shipped)
+
+- `_acl_chain()` walks the object then every enclosing folder, nearest first.
+  It must dedupe on `(model, pk)`: a `StoredFile` and a `Category` routinely
+  share an id, and pk-only dedupe silently truncated the chain at the file,
+  dropping the folder's ACL. This was found by the new tests, not by review.
+- `_nearest_acl()` resolves **team, groups and users independently** from the
+  nearest node that declares each. What a folder states applies; what it omits
+  is inherited.
+- A subfolder's own `team` **replaces** the inherited one. Previously the ids
+  were unioned, so `SECTION 79 / Handover` reassigned to SECTION 80 was still
+  open to SECTION 79 — the branch could not actually be given away.
+- A subfolder's group/user allowlist **stacks** on the inherited committee, so a
+  branch can be tighter than its parent without discarding it.
+- Files keep the double check: the folder chain always governs, and a file's own
+  ACL can only narrow it, never escape it.
+- `HealthScope` narrows the same way, so a reassigned branch stops counting
+  against the committee that gave it away.
+
+### Exclusive allowlists (shipped)
+
+- Naming users or groups on a folder now means *only* those people. Before,
+  an allowlist that named users and no groups fell through to `return True`, so
+  `SECTION 79 / Corporate Services` with `access_users = [admin]` was open to
+  every SECTION 79 member — the reported bug.
+- A named user now outranks the committee gate, so a confidential branch can be
+  opened to one officer who is not a member.
+
+### Deny by default (shipped)
+
+- A folder or unfiled document that names no committee, group or user is
+  invisible to everyone but superusers. Forgetting to restrict now fails closed
+  instead of disclosing.
+- Consequence: `libray` and `councillors-pack` (17 documents) name nobody and
+  are now closed to councillors until an audience is assigned.
+
+### Calendar gated by folder access (shipped)
+
+- `MeetingSerializer` gains `can_open_folder` and filters `attachments`, `file`
+  and `file_title` through `StoredFile.can_view`. Meeting visibility and
+  document visibility are separate: a councillor sees that ETHICS met on a date
+  without being able to read its agenda.
+- All three calendar surfaces (month grid, day view, meeting detail) keep the
+  date, time, location and committee, and replace the folder button with a
+  muted *"records restricted"* note.
+- `meetingAction()` returns `null` when the caller can open nothing. A meeting
+  with a folder always routes to that folder — a stray attachment living in a
+  publicly readable folder can no longer smuggle a call-to-action past the lock.
+
+### Committee hierarchy (shipped)
+
+- `accounts.Team.parent` self-FK (`SET_NULL`), migration `0011_team_parent`.
+  Deleting a parent **promotes** its sub-committees rather than deleting them.
+- Helpers `is_root`, `ancestors()`, `descendant_ids()`, `is_descendant_of()`;
+  `clean()` rejects cycles, mirrored by `TeamSerializer.validate_parent`.
+- `SECTION 79` and `SECTION 80` now nest under `COUNCIL`.
+- **Organisational only** — membership of a parent does not open a child's
+  documents; folder ACLs stay authoritative.
+
+### Uploads carry no committee (shipped)
+
+- `StoredFile.team` is no longer inferred from the uploader or the active
+  workspace. An administrator assigns it in Django admin, where `team` is now a
+  column and a filter on both the file and category changelists.
+- Nothing becomes more permissive: `can_view` still resolves the committee from
+  the containing folder.
+
+### Locked-folder UI (shipped)
+
+- Dashboard resource tiles: soft red + lock for restricted, soft green for open,
+  `aria-disabled`, reason in `title` so it reaches hover, screen readers and
+  keyboard focus. Every committee is now requested with
+  `?include_locked=1` so a denied one explains itself instead of vanishing.
+- Subfolder tiles and the tree navigator match: restricted branches stay in the
+  tree as non-clickable soft-red rows.
+- Locked children arrive with `can_view: false`, an empty subtree and zero
+  counts — the flag describes the folder, it is not a way in.
+
+### Document Management health panel (shipped)
+
+- `/dashboard` reports on **documents**, never on CMS complaints: gap tiles for
+  unfiled documents, unassigned committees and stale uploads, coverage per
+  committee, recent uploads.
+- `HealthScope` limits committee owners to their own committees; global figures
+  return `None` rather than `0` for a scoped viewer, because zero would read as
+  "you have none" — a different and false statement.
+
+### Complaints (shipped)
+
+- Escalate button (orange) on complaints older than 72 hours — writes
+  `complaints.priority = 'urgent'`; create button (green) writing the `councillor`
+  channel. Both go through the Supabase PostgREST gateway.
+- Individual / Cluster tabs, and a ward analytics panel.
+
+### Meetings & calendar (shipped)
+
+- `Meeting.files` replaces the single `file` FK, with `primary_file` kept so
+  existing consumers still work. Admin uses `filter_horizontal`.
+- One CTA rule across all calendar surfaces: "Open COUNCIL", "Open MPAC" — the
+  folder, not a document.
+
+### Quality
+
+- **246 backend tests** passing (`accounts` 82, `documents` ~110, `calendar_app`
+  ~23, `complaints` 20), up from 87 at MVP.
+- New coverage worth calling out: subfolder inheritance and reassignment,
+  exclusive allowlists, deny-by-default, calendar record gating, committee
+  cycle rejection.
+- `pnpm run lint`, `tsc --noEmit` and `pnpm run build` clean throughout.
+- Database backed up before the migration (`db.sqlite3.pre-acl-*`,
+  `db.sqlite3.pre-teamparent-*`).
+
+### Open decisions
+
+1. `libray` / `councillors-pack` need an audience named — currently closed.
+2. Should committee nesting widen document access? Today it does not.
+3. Reassigning a branch leaves no audit trail beyond Django admin `LogEntry`.
+
+---
+
+## 11. Repository & Branching
 
 The project uses two Git repositories with matching branch models:
 
