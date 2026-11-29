@@ -1,6 +1,7 @@
 """Committee memberships and per-user workspace selection."""
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.text import slugify
@@ -53,9 +54,23 @@ def abbreviate_party(name):
 
 
 class Team(models.Model):
-    """A committee workspace whose resource categories and files are isolated."""
+    """A committee workspace whose resource categories and files are isolated.
+
+    Committees nest: SECTION 80 sits under COUNCIL, a sub-committee under its
+    parent. The hierarchy is organisational only — it records who reports to
+    whom and how the portal should group committees. It deliberately does not
+    widen access: being a member of a parent committee does not open a child's
+    documents, because document access is granted per folder.
+    """
     name = models.CharField(max_length=120)
     slug = models.SlugField(unique=True, blank=True)
+    parent = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='children',
+        help_text='Parent committee. Leave empty for a top-level committee. '
+                  'Deleting a parent promotes its sub-committees rather than '
+                  'deleting them.',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL,
         related_name='created_teams',
@@ -87,6 +102,44 @@ class Team(models.Model):
             suffix += 1
             slug = f'{base}-{suffix}'
         return slug
+
+    @property
+    def is_root(self):
+        return self.parent_id is None
+
+    def ancestors(self):
+        """Parent, grandparent, … up to the root. Nearest first."""
+        chain = []
+        seen = {self.pk}
+        current = self.parent
+        while current is not None and current.pk not in seen:
+            chain.append(current)
+            seen.add(current.pk)
+            current = current.parent
+        return chain
+
+    def descendant_ids(self):
+        """Ids of every committee beneath this one, however deep."""
+        found = set()
+        frontier = [self.pk]
+        while frontier:
+            children = Team.objects.filter(parent_id__in=frontier).values_list(
+                'id', 'parent_id')
+            frontier = [child_id for child_id, _ in children
+                        if child_id not in found]
+            found.update(frontier)
+        return found
+
+    def is_descendant_of(self, other):
+        return other.pk in {team.pk for team in self.ancestors()}
+
+    def clean(self):
+        """Reject cycles — a committee cannot be its own ancestor."""
+        if self.parent_id is not None and self.pk is not None:
+            if self.parent_id == self.pk or self.parent.is_descendant_of(self):
+                raise ValidationError(
+                    {'parent': 'A committee cannot be nested inside itself.'}
+                )
 
 
 class Membership(models.Model):

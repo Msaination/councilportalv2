@@ -27,10 +27,12 @@ class MembershipInline(admin.TabularInline):
 @admin.register(Team)
 class TeamAdmin(admin.ModelAdmin):
     verbose_name = 'Committee'
-    list_display = ('name', 'slug', 'created_by', 'member_count', 'is_active',
-                    'created_at')
-    list_filter = ('is_active', 'created_at')
+    list_display = ('name', 'parent', 'slug', 'created_by', 'member_count',
+                    'is_active', 'created_at')
+    list_filter = ('is_active', 'parent', 'created_at')
     search_fields = ('name', 'slug')
+    list_select_related = ('parent',)
+    autocomplete_fields = ('parent',)
     raw_id_fields = ('created_by',)
     prepopulated_fields = {'slug': ('name',)}
     inlines = (MembershipInline,)

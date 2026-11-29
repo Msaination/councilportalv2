@@ -93,11 +93,14 @@ class TeamSerializer(serializers.ModelSerializer):
     member_count = serializers.SerializerMethodField()
     members = MembershipSerializer(source='memberships', many=True,
                                    read_only=True)
+    parent_name = serializers.CharField(source='parent.name', read_only=True,
+                                        default=None)
+    children = serializers.SerializerMethodField()
 
     class Meta:
         model = Team
-        fields = ('id', 'name', 'slug', 'created_at', 'role', 'can_manage',
-                  'member_count', 'members')
+        fields = ('id', 'name', 'slug', 'created_at', 'parent', 'parent_name',
+                  'children', 'role', 'can_manage', 'member_count', 'members')
         read_only_fields = ('slug', 'created_at')
 
     def get_role(self, obj):
@@ -121,6 +124,28 @@ class TeamSerializer(serializers.ModelSerializer):
 
     def get_member_count(self, obj):
         return obj.memberships.count()
+
+    def get_children(self, obj):
+        """Direct sub-committees, one level deep.
+
+        Deliberately shallow: the reply nests, so a deep tree would multiply
+        the committee list for every parent. Clients that need the whole tree
+        follow `children` one level at a time.
+        """
+        kids = obj.children.all()
+        return [{'id': child.id, 'name': child.name, 'slug': child.slug}
+                for child in kids]
+
+    def validate_parent(self, parent):
+        """A committee cannot be nested inside its own descendant."""
+        if parent is None or self.instance is None:
+            return parent
+        if parent.pk == self.instance.pk or parent.is_descendant_of(
+                self.instance):
+            raise serializers.ValidationError(
+                'A committee cannot be nested inside itself.'
+            )
+        return parent
 
 
 class UserAccessSerializer(serializers.ModelSerializer):

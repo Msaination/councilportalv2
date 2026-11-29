@@ -44,8 +44,8 @@ class TeamViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = Team.objects.prefetch_related(
-            'memberships__user__profile',
+        qs = Team.objects.select_related('parent').prefetch_related(
+            'children', 'memberships__user__profile',
         )
         if self.request.user.is_staff:
             return qs
