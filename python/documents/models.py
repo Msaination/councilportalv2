@@ -19,6 +19,42 @@ from django.utils import timezone
 
 # ─── ACL helpers (Phoca-style) ───────────────────────────────
 
+# Committee that holds folders nobody has been given yet. It has no members,
+# so anything scoped to it is readable by superusers only.
+RESTRICTED_TEAM_SLUG = 'restricted-access'
+RESTRICTED_TEAM_NAME = 'RESTRICTED ACCESS'
+
+
+def restricted_team():
+    """The committee that parks a folder until an administrator classifies it."""
+    from accounts.models import Team
+
+    team, _ = Team.objects.get_or_create(
+        slug=RESTRICTED_TEAM_SLUG,
+        defaults={'name': RESTRICTED_TEAM_NAME},
+    )
+    return team
+
+
+def default_category_team(user, parent):
+    """Which committee a brand-new folder belongs to.
+
+    A subfolder gets no committee of its own so it keeps inheriting whatever
+    the folder above it decides — including a later reassignment, which a
+    copied team would silently survive.
+
+    A root folder is scoped to the creator's active committee, or to
+    RESTRICTED ACCESS when they have none. Deny-all is then explicit and
+    visible in the admin rather than a blank that reads like an oversight.
+    """
+    if parent is not None:
+        return None
+
+    from accounts.models import get_active_team
+
+    return get_active_team(user) or restricted_team()
+
+
 def _enclosing_node(obj):
     """The folder that physically holds *obj*, if any."""
     category = getattr(obj, 'category', None)

@@ -34,6 +34,7 @@ from accounts.permissions import (
 from . import health
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
+    default_category_team,
 )
 from .serializers import (
     CategoryTreeSerializer, StoredFileSerializer, SharedLinkSerializer,
@@ -200,7 +201,7 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
             description=(request.data.get('description') or '').strip(),
             parent=parent,
             owner=request.user,
-            team=get_active_team(request.user),
+            team=default_category_team(request.user, parent),
             is_published=bool(request.data.get('is_published', True)),
         )
         serializer = CategoryTreeSerializer(category,

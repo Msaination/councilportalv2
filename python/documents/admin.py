@@ -3,6 +3,7 @@ from django.contrib import admin
 
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
+    default_category_team,
 )
 
 
@@ -87,6 +88,17 @@ class CategoryAdmin(admin.ModelAdmin):
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ('access_groups', 'access_users')
     raw_id_fields = ('owner',)
+
+    def save_model(self, request, obj, form, change):
+        """Never leave a new folder unscoped.
+
+        A root folder created without a committee is parked in RESTRICTED
+        ACCESS so it is closed on purpose rather than by accident. A
+        subfolder is left alone and keeps inheriting its parent.
+        """
+        if not change and obj.team_id is None and obj.parent_id is None:
+            obj.team = default_category_team(request.user, obj.parent)
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(StoredFile)

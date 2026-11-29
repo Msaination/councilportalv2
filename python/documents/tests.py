@@ -428,6 +428,44 @@ class CategoryApiTests(PortalTestCase):
 
         self.assertEqual(response.status_code, 201)
 
+    def test_new_root_folder_is_parked_in_restricted_access(self):
+        """A folder nobody has classified must not be open to everyone.
+
+        The creator here has no active committee, so the folder lands in
+        RESTRICTED ACCESS: deny-all stays explicit and shows up in the admin
+        instead of looking like an empty field somebody forgot.
+        """
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/categories/', {
+            'title': 'Unclassified', 'slug': 'unclassified',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        created = Category.objects.get(slug='unclassified')
+        self.assertIsNotNone(created.team)
+        self.assertEqual(created.team.slug, 'restricted-access')
+        # Nobody is a member, so it is closed to everyone but superusers.
+        self.assertFalse(created.can_view(self.alice))
+        self.assertTrue(created.can_view(self.admin))
+
+    def test_new_subfolder_inherits_instead_of_copying_a_team(self):
+        """A subfolder keeps a blank team so it follows its parent.
+
+        Copying the parent's team would silently survive a later
+        reassignment of the branch.
+        """
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/categories/', {
+            'title': 'Child', 'slug': 'child-of-public',
+            'parent': self.public_cat.slug,
+        }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        child = Category.objects.get(slug='child')
+        self.assertIsNone(child.team_id)
+        self.assertFalse(child.can_view(self.outsider))
+        self.assertTrue(child.can_view(self.bob))
+
 
 class StoredFileAdminFormTests(TestCase):
     """Admin must explain missing payloads instead of raising the DB constraint."""
