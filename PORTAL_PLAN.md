@@ -34,6 +34,7 @@ A cloud-native Digital Asset Management solution: **Create once, reimagine every
 | **Profiles** | Self-service username, email, SA cell number, avatar, bio, password change |
 | **Calendar** | Meetings month view with highlighted meeting days, My/All filter, day drill-down, links to collections/documents |
 | **Complaints** | Ward-scoped complaint list from the CMS gateway, status/priority chips, **collapsible reply thread** (chat view) |
+| **Service Requests** | Councillor-created municipal service requests, directorate/department routing, attachments, status timeline, and chat thread |
 | **Access control** | Superadmin-granted capabilities, employee numbers, forced first-login password change |
 | **Data Protection** | RBAC, audit logs, file encryption at rest (planned) |
 | **Admin Panel** | Statistics dashboard, user/team management, audit trail |
@@ -225,6 +226,7 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Mobile-first navigation | Off-canvas drawer under `md`, hamburger in header, overlay + close button, auto-close on nav click; inline sidebar on desktop | ✅ Complete |
 | Calendar redesign | Highlighted meeting days (tint + bold number + count badge + legend), compact mobile grid, per-day agenda panel, day-detail page with time rail and working `#meeting-<id>` deep links | ✅ Complete |
 | Complaint replies | `report_replies` fetched via the gateway; accordion chat view with `from_staff` styling and author attribution | ✅ Complete |
+| Service requests | Ward-scoped ECoP request form; Supabase tables, attachments, status history, chat messages, and Next.js thread UI | ✅ Complete |
 | Complaint cards | 2-column responsive grid; icon pills for reference / department / issue type / priority / area / channel | ✅ Complete |
 | Councillor identity | `UserProfile` gains `political_party`, `representation` (ward\|pr), `pr_seat`, `ward_code` from the MP312 gazette; PR-seat check constraint; party is a plain column, never a Group | ✅ Complete |
 | Unique identity data | `cell_number` + `employee_number` unique; `email` uniquely indexed case-insensitively via partial index (`WHERE email <> ''`); absence stored as `NULL` so many users may omit them | ✅ Complete |
@@ -241,7 +243,7 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Calendar ACL gating | `MeetingSerializer` adds `can_open_folder` and filters `attachments`/`file` through `StoredFile.can_view`; dates and times stay visible, records do not | ✅ Complete |
 | Locked-folder UI | Soft-red tiles for restricted folders (dashboard + subfolders + tree), soft-green for open ones; locked children listed with `can_view:false` and zero counts | ✅ Complete |
 | Upload team assignment | `StoredFile.team` is no longer inferred from the uploader or active workspace; an administrator assigns it in Django admin | ✅ Complete |
-| Tests | 235 backend tests (`accounts` 82, `documents` 110, `calendar_app` 23, `complaints` 20) | ✅ Complete |
+| Tests | 239+ backend tests (`accounts` 82, `documents` 110, `calendar_app` 23, `complaints` 20, `service_requests` 4) | ✅ Complete |
 
 ### Running Services
 
@@ -469,6 +471,10 @@ POST/PUT/DELETE                    admin only
 /api/complaints/            GET    ward-scoped list (Django → Supabase gateway)
 /api/complaints/<id>/replies/ GET   reply thread for one complaint
 
+/api/service-requests/      GET/POST  ward-scoped councillor service requests
+/api/service-requests/<id>/  GET       request, attachments, messages, and status history
+/api/service-requests/<id>/messages/ POST councillor chat message
+
 /api/admin/stats/downloads/ GET    paginated DownloadLog (admin)
 /api/admin/stats/uploads/   GET    paginated UploadLog (admin)
 /api/admin/stats/summary/   GET    totals per file/category/user
@@ -506,7 +512,7 @@ app/
     calendar/ calendar/[date]/ calendar/meetings/[id]/
     categories/[slug]/           # ⚠ relocated from app/categories/
     collections/ collections/[slug]/
-    complaints/  profile/  settings/  shared/  team/
+    complaints/  service-requests/  profile/  settings/  shared/  team/
 components/
   app-sidebar (mobile drawer) · app-header (hamburger) · auth-provider
   calendar-app · category-tree · file-card · file-dropzone · preview
@@ -831,6 +837,17 @@ SSO's role is limited to making the *person* claiming that ward trustworthy.
   (asserted in tests and against the live API).
 - Remaining: set councillors' wards via `/dashboard/access`, then (later)
   optional write-back per §6.3 Phase 4.
+
+**Service requests (2026-12-02):** councillors can create ward-scoped municipal service requests through `/dashboard/service-requests`.
+
+- Subject, directorate, department, description, service address, required date and attachments are submitted through Django.
+- Django stamps `ward_number`, councillor identity, username and phone before writing to Supabase.
+- `public.service_requests` stores the request and current lifecycle status.
+- `public.service_request_attachments` records private bucket attachments.
+- `public.service_request_messages` stores councillor, agent and system chat messages.
+- `public.service_request_status_history` records status transitions and audit notes.
+- Supported statuses are `submitted`, `assigned`, `in_progress`, `pending_information`, `completed`, `closed`, `cancelled` and `rejected`.
+- The frontend provides a status timeline, attachment list, chat thread and 20-second refresh while a request is open.
 
 **Reply thread (2026-11-24):** each complaint can expand into its chat history
 from Supabase's `report_replies` table.

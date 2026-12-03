@@ -21,12 +21,13 @@ from accounts.models import UserProfile, get_active_team
 from accounts.permissions import PasswordChangeRequired
 
 from .client import (
-    create_complaint, escalate_complaint, fetch_complaints_for_ward,
-    fetch_replies_for_complaint, upload_complaint_image,
+    create_complaint, create_complaint_reply, escalate_complaint,
+    fetch_complaints_for_ward, fetch_replies_for_complaint,
+    upload_complaint_image,
 )
 from .serializers import (
     ComplaintCreateSerializer, ComplaintEscalateSerializer,
-    ReportReplySerializer,
+    ComplaintReplySerializer, ReportReplySerializer,
 )
 
 GATEWAY_UNCONFIGURED = 'Complaints gateway is not configured.'
@@ -218,6 +219,32 @@ class ComplaintViewSet(viewsets.ViewSet):
             )
         serializer = ReportReplySerializer(replies, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['post'])
+    def reply(self, request, pk=None):
+        """Send a reply from a logged-in councillor on a ward complaint."""
+        profile = _profile_for(request)
+        if profile.ward is None:
+            return Response(
+                {'detail': 'Set your ward before replying.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ComplaintReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reply, error = create_complaint_reply(
+            pk,
+            profile.ward,
+            serializer.validated_data['body'],
+            reporter_name(request.user),
+        )
+        if error:
+            return Response(
+                {'detail': error['detail']},
+                status=error['status'],
+            )
+        return Response(reply or {'body': serializer.validated_data['body']},
+                        status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def escalate(self, request, pk=None):

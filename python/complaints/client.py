@@ -191,7 +191,7 @@ def fetch_replies_for_complaint(complaint_id):
             headers=headers,
             params={
                 'complaint_id': f'eq.{complaint_id}',
-                'select': 'created_at,body,from_staff,user.full_name',
+                'select': 'created_at,body,from_staff,author_name',
                 'order': 'created_at.asc',
             },
             timeout=10,
@@ -243,6 +243,62 @@ def _parse_timestamp(value):
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+def create_complaint_reply(complaint_id, ward, body, author_name):
+    """Create a user-side reply on a complaint that belongs to ``ward``."""
+    config = _supabase_config()
+    if config is None:
+        return None, {
+            'detail': 'Complaints gateway is not configured.',
+            'status': 503,
+        }
+
+    try:
+        complaint = _fetch_one(complaint_id, ward)
+    except (requests.RequestException, ValueError) as exc:
+        logger.error(
+            'Supabase complaint lookup failed (%s): %s',
+            complaint_id,
+            exc,
+        )
+        return None, {
+            'detail': 'Complaint system is unreachable right now.',
+            'status': 502,
+        }
+
+    if complaint is None:
+        return None, {
+            'detail': 'Complaint not found in your ward.',
+            'status': 404,
+        }
+
+    rest_url, headers = config
+    try:
+        response = requests.post(
+            f'{rest_url}/report_replies',
+            headers={**headers, 'Prefer': 'return=representation'},
+            json={
+                'complaint_id': complaint_id,
+                'body': body,
+                'from_staff': False,
+                'author_name': author_name,
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        return (rows[0] if isinstance(rows, list) and rows else None), None
+    except (requests.RequestException, ValueError) as exc:
+        logger.error(
+            'Supabase reply insert failed (complaint_id=%s): %s',
+            complaint_id,
+            exc,
+        )
+        return None, {
+            'detail': 'Could not send the reply right now.',
+            'status': 502,
+        }
 
 
 def escalation_deadline(complaint):

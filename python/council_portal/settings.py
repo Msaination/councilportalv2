@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     'documents',
     'calendar_app',
     'complaints',
+    'service_requests',
 ]
 
 AUTHENTICATION_BACKENDS = [

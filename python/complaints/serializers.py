@@ -8,14 +8,11 @@ class ReportReplySerializer(serializers.Serializer):
     author_name = serializers.SerializerMethodField()
 
     def get_author_name(self, obj):
-        # Safely access data assuming obj is a dictionary
         if isinstance(obj, dict):
-            if obj.get('from_staff'):
-                user_data = obj.get('user', {})
-                # Safely get full_name from user_data, defaulting to 'Staff' if missing or if user_data is empty
-                return user_data.get('full_name', 'Staff')
-            return 'User'
-        return 'Unknown' # Fallback if obj is not a dict or unexpected structure
+            return obj.get('author_name') or (
+                'Staff' if obj.get('from_staff') else 'Councillor'
+            )
+        return 'Unknown'
 
 
 class ComplaintCreateSerializer(serializers.Serializer):
@@ -80,3 +77,13 @@ class ComplaintEscalateSerializer(serializers.Serializer):
     reason = serializers.CharField(
         max_length=500, required=False, allow_blank=True, default='',
     )
+
+
+class ComplaintReplySerializer(serializers.Serializer):
+    """A councillor's text reply to a complaint conversation."""
+    body = serializers.CharField(max_length=2000, trim_whitespace=True)
+
+    def validate_body(self, value):
+        if not value:
+            raise serializers.ValidationError('Reply text is required.')
+        return value

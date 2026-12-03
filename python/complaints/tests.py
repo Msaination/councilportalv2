@@ -256,6 +256,48 @@ class EscalationRuleTests(APITestCase):
     SUPABASE_URL='https://example.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY='service-role-test-key',
 )
+class ComplaintReplyEndpointTests(APITestCase):
+    def setUp(self):
+        self.user = make_user('councillor', ward=12)
+        self.client.force_authenticate(self.user)
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(None)
+        response = self.client.post(
+            '/api/complaints/1/reply/', {'body': 'Update'},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_user_without_ward_is_rejected(self):
+        someone = make_user('noward')
+        self.client.force_authenticate(someone)
+        response = self.client.post(
+            '/api/complaints/1/reply/', {'body': 'Update'}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
+    @mock.patch('complaints.views.create_complaint_reply')
+    def test_successful_reply_uses_the_councillors_ward(self, create_reply):
+        create_reply.return_value = ({'body': 'Update'}, None)
+        response = self.client.post(
+            '/api/complaints/1/reply/', {'body': '  Update  '}, format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        create_reply.assert_called_once_with(
+            '1', 12, 'Update', 'councillor',
+        )
+
+    def test_blank_reply_is_rejected(self):
+        response = self.client.post(
+            '/api/complaints/1/reply/', {'body': '   '}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
+
+@override_settings(
+    SUPABASE_URL='https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY='service-role-test-key',
+)
 class EscalationEndpointTests(APITestCase):
     def setUp(self):
         self.user = make_user('councillor', ward=12)

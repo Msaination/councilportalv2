@@ -1,15 +1,15 @@
 # ECOP — Emalahleni Council Portal — Development Summary
 
-**Date:** 29 November 2026  
+**Date:** 2 December 2026
 **Project:** ECOP — Emalahleni Council Portal  
 **Developer:** GitHub Copilot (Particle AI: Particle-1)  
-**Status:** MVP + Least-Privilege Access Control, Committee Hierarchy, Calendar & Complaints — Ready for Production Hardening
+**Status:** MVP + Least-Privilege Access Control, Committee Hierarchy, Calendar, Complaints & Service Requests — Ready for Production Hardening
 
 ---
 
 ## 1. Executive Summary
 
-Built a full-stack Digital Asset Management (DAM) platform from scratch, migrating from a legacy Phoca Download Joomla component to a modern cloud-native architecture. The system provides a complete document repository for councillors and top management with ACL-based access control, file preview/playback, social features (comments/ratings), a statistics dashboard, client share links, multi-tenant teams, granular capabilities, self-service profiles, and a meetings calendar.
+Built a full-stack Digital Asset Management (DAM) platform from scratch, migrating from a legacy Phoca Download Joomla component to a modern cloud-native architecture. The system provides a complete document repository for councillors and top management with ACL-based access control, file preview/playback, social features (comments/ratings), a statistics dashboard, client share links, multi-tenant teams, granular capabilities, self-service profiles, a meetings calendar, ward complaints, and councillor service requests.
 
 ### Architecture Overview
 
@@ -100,6 +100,9 @@ Built a full-stack Digital Asset Management (DAM) platform from scratch, migrati
 | `/api/profile/password/` | POST | Change own password |
 | `/api/meetings/` | GET/POST | Calendar meetings (`?scope=mine`, `?date=YYYY-MM-DD`) |
 | `/api/meetings/<id>/` | GET/PATCH/DELETE | Meeting detail / edit / delete |
+| `/api/service-requests/` | GET/POST | Ward-scoped councillor service-request list/create |
+| `/api/service-requests/<id>/` | GET | Request details, attachments, messages and status history |
+| `/api/service-requests/<id>/messages/` | POST | Councillor chat message |
 
 ### Phase 3: Social Layer + ACL Refinement
 
@@ -187,7 +190,10 @@ Both servers are currently running:
 
 ---
 
-## 5. Next Steps (Updated 29 November 2026)
+## 5. Next Steps (Updated 2 December 2026)
+
+### Completed: Councillor service requests
+Delivered: `/dashboard/service-requests`, Supabase request/attachment/message/status-history tables, ward-scoped Django API, status timeline, chat, and private attachments.
 
 ### Completed: Multi-Tenancy (Accounts App)
 Delivered: `Team`, `Membership`, and `UserProfile` models; team-scoped categories/files; active-workspace switching; team member management UI.
@@ -355,6 +361,7 @@ curl -X POST http://127.0.0.1:8000/api/files/upload/ \
 | Frontend | http://localhost:3000 |
 | Dashboard | http://localhost:3000/dashboard |
 | Calendar (standalone) | http://localhost:3000/calendar |
+| Service Requests | http://localhost:3000/dashboard/service-requests |
 | Backend API | http://localhost:8000 |
 | Django admin | http://localhost:8000/admin/ (admin / admin123) |
 | Auth config (public) | http://localhost:8000/api/auth/config/ |
@@ -533,6 +540,18 @@ then default-deny — and the UI was taught to show what it cannot open.
   return `None` rather than `0` for a scoped viewer, because zero would read as
   "you have none" — a different and false statement.
 
+### Service requests (shipped)
+
+- Councillors can create requests from `/dashboard/service-requests`.
+- Supabase tables: `service_requests`, `service_request_attachments`,
+  `service_request_messages`, and `service_request_status_history`.
+- Django stamps ward and councillor identity, validates directorate/department
+  routing, and stores private attachments in `service-request-attachments`.
+- Lifecycle statuses cover submitted, assigned, in progress, pending information,
+  completed, closed, cancelled and rejected.
+- The UI includes status timeline, attachment list, chat, and 20-second refresh.
+- The CMS agent response/status integration is the next operational step.
+
 ### Complaints (shipped)
 
 - Escalate button (orange) on complaints older than 72 hours — writes
@@ -549,9 +568,10 @@ then default-deny — and the UI was taught to show what it cannot open.
 
 ### Quality
 
-- **246 backend tests** passing (`accounts` 82, `documents` ~110, `calendar_app`
-  ~23, `complaints` 20), up from 87 at MVP.
-- New coverage worth calling out: subfolder inheritance and reassignment,
+- **250 backend tests** passing (`accounts` 82, `documents` ~110, `calendar_app`
+  ~23, `complaints` 20, `service_requests` 4), up from 87 at MVP.
+- New coverage worth calling out: service-request ward stamping and chat,
+  subfolder inheritance and reassignment,
   exclusive allowlists, deny-by-default, calendar record gating, committee
   cycle rejection.
 - `pnpm run lint`, `tsc --noEmit` and `pnpm run build` clean throughout.

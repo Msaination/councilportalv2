@@ -29,6 +29,7 @@ urlpatterns = [
     path('api/', include('documents.urls')),
     path('api/', include('calendar_app.urls')),
     path('api/', include('complaints.urls')),
+    path('api/', include('service_requests.urls')),
 ]
 
 # Serve media files in development
