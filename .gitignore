@@ -75,6 +75,9 @@ CMS/
 # Docker
 *.pid
 
+# Local runtime scratch (logs, temporary deployment helpers)
+tmp/
+
 # PM2 / process manager — environment-specific, never committed.
 # Each deployment (dev / staging / production) supplies its own config.
 ecosystem.config.js

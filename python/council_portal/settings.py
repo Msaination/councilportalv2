@@ -58,7 +58,17 @@ ALLOWED_HOSTS += [
     'localhost',
     '0.0.0.0',
     '172.20.17.16',
+    '172.20.17.98',
 ]
+
+# Optional subpath deployment. Empty keeps Django at the site root, which is
+# how the public API is exposed: https://www.emalahleni.gov.za/api/.
+FORCE_SCRIPT_NAME = os.environ.get('FORCE_SCRIPT_NAME') or None
+_SCRIPT_PREFIX = (FORCE_SCRIPT_NAME or '').rstrip('/')
+
+# Apache terminates TLS; trust its forwarded scheme so absolute URLs (media,
+# CSRF checks) use https.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 
 # Application definition
@@ -177,7 +187,9 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = f'{_SCRIPT_PREFIX}/static/'
+# collectstatic target; Apache serves this directory directly.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Authentik / OpenID Connect (single sign-on broker)
 
@@ -254,16 +266,39 @@ LOGIN_REDIRECT_URL_FAILURE = os.environ.get(
 LOGOUT_REDIRECT_URL = '/login'
 
 # Media files (file uploads)
-MEDIA_URL = '/media/'
+MEDIA_URL = f'{_SCRIPT_PREFIX}/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # CORS origins are comma-separated in python/.env or the process environment.
 CORS_ALLOWED_ORIGINS = [
-    'http://localhost:3000',
-    'http://172.20.17.16:3002',
+    origin.strip()
+    for origin in os.environ.get(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:3002,http://172.20.17.98:3002',
+    ).split(',')
+    if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+
+# Vercel/Netlify preview deployments get a fresh hostname per deploy, so
+# exact origins cannot cover them. Patterns are comma-separated regexes in
+# python/.env.
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    pattern.strip()
+    for pattern in os.environ.get(
+        'CORS_ALLOWED_ORIGIN_REGEXES', '',
+    ).split(',')
+    if pattern.strip()
+]
+
+# Needed when the SPA and Django share the site but CSRF checks see a
+# different scheme/host (session auth, Django admin).
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origin.strip()
+]
 
 
 # ─── Accounts ───────────────────────────────────────────────

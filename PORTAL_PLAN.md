@@ -23,6 +23,28 @@ A cloud-native Digital Asset Management solution: **Create once, reimagine every
        └─ S3-ready storage backend (swap local → S3)
 ```
 
+### Deployment topology (4 December 2026)
+
+The portal is now split across two hosts, with Apache as the single public entry point:
+
+```
+Browser
+   │
+   ▼
+https://www.emalahleni.gov.za  (Apache 2.4, :443)
+   ├── /ecop/*   → 302 redirect → https://elmcop.vercel.app/*      (Next.js on Vercel)
+   ├── /api/*    → http://172.20.17.98:8000/api/*                  (Django + DRF)
+   ├── /admin/*  → http://172.20.17.98:8000/admin/*
+   ├── /media/*  → C:/xampp/htdocs/ecop/python/media               (Alias, from disk)
+   └── /static/* → C:/xampp/htdocs/ecop/python/staticfiles         (Alias, collectstatic)
+```
+
+- The hosted UI is **https://elmcop.vercel.app** (Netlify mirror: `https://elmcop.netlify.app`).
+- `/ecop` is **retired on-prem**: it 302-redirects to Vercel, stripping the `/ecop` prefix while preserving path and query string. The local Next.js server on `:3002` is no longer routed and may be stopped.
+- Django has **no script prefix** (`FORCE_SCRIPT_NAME` empty) — the API lives at the site root. `STATIC_URL`/`MEDIA_URL` are `/static/` and `/media/`; `STATIC_ROOT` is `python/staticfiles/`.
+- Apache terminates TLS, so `SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')` keeps absolute media/CSRF URLs on `https`.
+- Cross-origin access is allowed for the on-prem origin, Netlify, the Vercel production alias and per-deploy Vercel preview hostnames (regex, see §5).
+
 ## Core Features
 
 | Category | Features |
@@ -227,6 +249,9 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Calendar redesign | Highlighted meeting days (tint + bold number + count badge + legend), compact mobile grid, per-day agenda panel, day-detail page with time rail and working `#meeting-<id>` deep links | ✅ Complete |
 | Complaint replies | `report_replies` fetched via the gateway; accordion chat view with `from_staff` styling and author attribution | ✅ Complete |
 | Service requests | Ward-scoped ECoP request form; Supabase tables, attachments, status history, chat messages, and Next.js thread UI | ✅ Complete |
+| Hosted frontend cutover | Next.js deployed on Vercel (`elmcop.vercel.app`); `/ecop` on Apache 302-redirects there with path/query preserved; on-prem `:3002` retired | ✅ Complete |
+| API relocated to site root | Django served at `https://www.emalahleni.gov.za/api|admin|media|static` (no `/ecop` prefix, `FORCE_SCRIPT_NAME` empty) | ✅ Complete |
+| Service request chat | `/api/service-requests/<id>/messages/` + attachment upload; ward-scoped, 4 dedicated tests | ✅ Complete |
 | Complaint cards | 2-column responsive grid; icon pills for reference / department / issue type / priority / area / channel | ✅ Complete |
 | Councillor identity | `UserProfile` gains `political_party`, `representation` (ward\|pr), `pr_seat`, `ward_code` from the MP312 gazette; PR-seat check constraint; party is a plain column, never a Group | ✅ Complete |
 | Unique identity data | `cell_number` + `employee_number` unique; `email` uniquely indexed case-insensitively via partial index (`WHERE email <> ''`); absence stored as `NULL` so many users may omit them | ✅ Complete |
@@ -249,15 +274,20 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 
 | Service | URL |
 |---|---|
-| Frontend (Next.js 16) | http://localhost:3000 |
-| Standalone Calendar | http://localhost:3000/calendar |
-| Backend (Django 6 + DRF) | http://127.0.0.1:8000 |
-| Admin | http://127.0.0.1:8000/admin/ (admin/admin123) |
-| JWT Login | POST http://127.0.0.1:8000/api/auth/token/ |
+| Frontend (hosted, production) | https://elmcop.vercel.app (Netlify mirror: https://elmcop.netlify.app) |
+| Public entry (Apache 2.4) | https://www.emalahleni.gov.za |
+| Portal redirect | https://www.emalahleni.gov.za/ecop → **302** → https://elmcop.vercel.app |
+| Backend (Django 6 + DRF) | http://172.20.17.98:8000 → https://www.emalahleni.gov.za/api/ |
+| Admin | https://www.emalahleni.gov.za/admin/ (admin/admin123) |
+| Media / static | https://www.emalahleni.gov.za/media/, `/static/` (served from disk) |
+| JWT Login | POST https://www.emalahleni.gov.za/api/auth/token/ |
+| On-prem Next.js (:3002) | **Stopped** — `/ecop` now redirects to the hosted UI |
 
-Process management: `ecosystem.config.js` + PM2 (`pm2 start ecosystem.config.js`).
-PM2 cannot execute script paths containing spaces, so the Django app is launched
-through a space-free wrapper script rather than a path under the project folder.
+Django is started in the project virtualenv (`python/.venv`) on `172.20.17.98:8000`
+with `--noreload` and proxied by Apache; it is not exposed directly to the
+internet. After code or `.env` changes, restart the process — `--noreload`
+does not pick them up. PM2 (`ecosystem.config.js`) remains an option for
+long-running hosts but is not used for the current Apache/Vercel split.
 If the API port is overridden, set `NEXT_PUBLIC_API_PORT` for the frontend too.
 
 ### Next Steps (when resuming)
@@ -564,9 +594,17 @@ Key behaviours:
   than Django.
 - Seed: management command `seed_portal` creating groups (Councillors,
   TopManagement, Admin), sample categories/files, and a superuser.
-- **CORS / hosts**: `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` must include the
-  LAN address the frontend is served from (`http://172.20.17.16:3002`), or API
-  calls fail with 502/401 from other devices.
+- **CORS / hosts**: `ALLOWED_HOSTS` must include every hostname Apache forwards
+  (`www.emalahleni.gov.za`, `emalahleni.gov.za`, `127.0.0.1`, `localhost`,
+  `172.20.17.98`). `CORS_ALLOWED_ORIGINS` names the exact browser origins
+  (`https://www.emalahleni.gov.za`, `http://172.20.17.98:3002`,
+  `https://elmcop.netlify.app`, `https://councilportalv2-frontend.vercel.app`,
+  `https://elmcop.vercel.app`) and `CORS_ALLOWED_ORIGIN_REGEXES` covers
+  per-deploy Vercel preview hostnames (`https://<project>-<hash>-<team>.vercel.app`).
+  `CSRF_TRUSTED_ORIGINS` mirrors the browser origins for session auth/admin.
+- **One layout only**: `/ecop` is a redirect, not an app mount. If the portal is
+  ever self-hosted again, set `FORCE_SCRIPT_NAME=/ecop` and add the `/ecop`
+  proxies back to the vhost — do not mix both layouts in one deployment.
 - **PM2**: `ecosystem.config.js` and `python/start_django.sh` are **gitignored**
   — every environment supplies its own. PM2 cannot execute script paths that
   contain spaces, which is why the launcher sits at a space-free path.
@@ -991,7 +1029,18 @@ trigger is chosen later.
 
 ## 8. Immediate Next Steps
 
-1. **Name an audience for the unscoped library folders** — `libray` and
+### Completed — 4 December 2026
+
+- **Hosted frontend cutover**: Next.js runs on Vercel at `https://elmcop.vercel.app`; Apache's `/ecop` now 302-redirects there (path and query preserved) and the on-prem `:3002` server is retired.
+- **API relocation**: Django is served at the site root (`/api`, `/admin`, `/media`, `/static`) with `FORCE_SCRIPT_NAME` empty; the Apache vhost was rewritten and validated.
+- **Service Requests module**: `service_requests` Django app + Supabase tables (requests, messages, attachments, status history), ward-scoped endpoints and chat UI; 47 complaints + service-request tests passing.
+- **CORS / preview support**: exact origins plus `CORS_ALLOWED_ORIGIN_REGEXES` for Vercel preview hostnames; CSRF trusted origins aligned.
+- **Bug fixes**: complaint replies select `author_name` (the invalid `user.full_name` embed caused 502); dashboard "Unfiled documents" links to `/dashboard/assets` (frontend commit `9659dcd`, awaiting push/deploy).
+
+### Priorities
+
+1. **Publish the frontend fix** — push `frontend/main` (`9659dcd`), let Vercel redeploy, then bump the parent submodule pointer.
+2. **Name an audience for the unscoped library folders** — `libray` and
    `councillors-pack` (17 documents) name no committee, group or user, so under
    deny-by-default they are closed to every councillor. Either give `libray` the
    `COUNCIL` team or add the `Councillors` group:
@@ -999,17 +1048,17 @@ trigger is chosen later.
    Category.objects.get(slug='libray').access_groups.add(
        Group.objects.get(name='Councillors'))
    ```
-2. **Decide whether committee nesting should widen access** — currently
+3. **Decide whether committee nesting should widen access** — currently
    membership of COUNCIL does not open SECTION 79's documents. Widening it is a
    change in `_can_view`, not in the hierarchy itself.
-3. **Meeting Archive v1** — implement §7 (fields, folder creation, ACL copy, link, guards).
-3. **Production Docker** — fix the frontend image build (pnpm build-script approval) and run `docker compose up -d --build`.
-4. **CI/CD** — GitHub Actions running `python manage.py test` and the Next.js build.
-5. **S3 storage** — swap local media for `django-storages` + `boto3` when needed (also unblocks §7.4.6).
-6. **Complaints write-back** — optional, per §6.3 Phase 4.
-7. **Deferred:** SSO re-enablement (§6.6, waiting on CMS OIDC support) and
-   per-reply author names in the complaint thread (needs the correct PostgREST
-   relation; `user(full_name)` returned 400).
+4. **Meeting Archive v1** — implement §7 (fields, folder creation, ACL copy, link, guards).
+5. **Production Docker** — fix the frontend image build (pnpm build-script approval) and run `docker compose up -d --build`.
+6. **CI/CD** — GitHub Actions running `python manage.py test` and the Next.js build.
+7. **S3 storage** — swap local media for `django-storages` + `boto3` when needed (also unblocks §7.4.6).
+8. **Complaints write-back** — optional, per §6.3 Phase 4.
+9. **Deferred:** SSO re-enablement (§6.6, waiting on CMS OIDC support) and
+   real reply author names in the complaint thread (`author_name` now resolves,
+   but the CMS stores only the name it was given).
 
 ### Known gaps
 
@@ -1022,3 +1071,5 @@ trigger is chosen later.
 | Backfill placeholders | Sequential and guessable (`0820000011` = user 11) | Dev/staging only — replace with real numbers |
 | `libray` / `councillors-pack` closed | 17 documents unreachable by councillors | Deny-by-default consequence — needs an audience named (§8.1) |
 | Reassigned branch keeps no trace | No audit of who moved SECTION 79 / Handover to SECTION 80 | Django admin `LogEntry` only; a proper audit log is future work |
+| Hosted build lags `frontend/main` | Live "Unfiled documents" tile 404s until commit `9659dcd` is pushed and Vercel redeploys | Fix committed 4 Dec 2026; push pending |
+| Service requests depend on Supabase schema | API returns 503/404 if the `service_requests*` tables or credentials are missing | Migration committed at `supabase/migrations/202612020001_create_service_requests.sql` |

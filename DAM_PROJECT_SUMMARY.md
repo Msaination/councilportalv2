@@ -168,14 +168,18 @@ Built a full-stack Digital Asset Management (DAM) platform from scratch, migrati
 
 ## 3. Infrastructure & Development Servers
 
-Both servers are currently running:
+Current deployment (4 December 2026):
 
 | Service | URL | Status |
 |---|---|---|
-| **Next.js Frontend** | http://localhost:3000 | ✅ Running (HTTP 200) |
-| **Django Backend** | http://127.0.0.1:8000 | ✅ Running (HTTP 200) |
-| **Django Admin** | http://127.0.0.1:8000/admin/ | ✅ admin / admin123 |
-| **JWT Token** | POST http://127.0.0.1:8000/api/auth/token/ | ✅ Working |
+| **Frontend (hosted)** | https://elmcop.vercel.app (Netlify mirror: https://elmcop.netlify.app) | ✅ Running (HTTP 200) |
+| **Public entry (Apache 2.4)** | https://www.emalahleni.gov.za | ✅ Running |
+| **Portal redirect** | https://www.emalahleni.gov.za/ecop → 302 → https://elmcop.vercel.app | ✅ Working |
+| **Django Backend** | http://172.20.17.98:8000 → https://www.emalahleni.gov.za/api/ | ✅ Running (401 without JWT) |
+| **Django Admin** | https://www.emalahleni.gov.za/admin/ | ✅ admin / admin123 |
+| **Media / static** | https://www.emalahleni.gov.za/media/, `/static/` | ✅ Served from disk |
+| **JWT Token** | POST https://www.emalahleni.gov.za/api/auth/token/ | ✅ Working |
+| **On-prem Next.js (`:3002`)** | — | ⏹ Stopped (retired) |
 
 ---
 
@@ -190,7 +194,7 @@ Both servers are currently running:
 
 ---
 
-## 5. Next Steps (Updated 2 December 2026)
+## 5. Next Steps (Updated 4 December 2026)
 
 ### Completed: Councillor service requests
 Delivered: `/dashboard/service-requests`, Supabase request/attachment/message/status-history tables, ward-scoped Django API, status timeline, chat, and private attachments.
@@ -212,6 +216,9 @@ Delivered: inherited folder ACL, fine-grained subfolder scoping, exclusive allow
 
 ### Completed: SSO gating (see §9)
 Delivered: public `GET /api/auth/config/`; the login page shows the SSO button only when OIDC is configured. Authentik is deferred, not removed.
+
+### Completed: Hosted frontend cutover (4 December 2026)
+Delivered: Next.js runs on Vercel at `https://elmcop.vercel.app`; Apache's `/ecop` now 302-redirects there and preserves path + query; the on-prem `:3002` server is retired. Django moved to the site root (`/api`, `/admin`, `/media`, `/static`) with `FORCE_SCRIPT_NAME` empty. CORS covers exact origins plus Vercel preview hostnames via regex; CSRF trusted origins aligned.
 
 ### Priority 1: Name an audience for the unscoped library folders
 `libray` and `councillors-pack` (17 documents) name no committee, group or user, so
@@ -633,4 +640,56 @@ git clone --recurse-submodules -b staging \
 
 ---
 
-*Prepared by GitHub Copilot on 2026-10-20; updated 2026-11-01*
+## 12. Progress Update — 4 December 2026
+
+### Hosted frontend cutover (shipped)
+- Next.js deployed on Vercel: **https://elmcop.vercel.app** (Netlify mirror: `https://elmcop.netlify.app`).
+- Apache `https://www.emalahleni.gov.za/ecop` now answers **302** and sends the browser to the hosted app, stripping the `/ecop` prefix while preserving path and query (e.g. `/ecop/dashboard/service-requests?x=1` → `https://elmcop.vercel.app/dashboard/service-requests?x=1`).
+- The on-prem Next.js process on `:3002` is stopped; it receives no traffic.
+- Static assets, images and RSC prefetches resolve under the Vercel host; no failed resources on the dashboard after login.
+
+### Public API relocated to the site root (shipped)
+- Django is no longer mounted under `/ecop`. The API lives at `https://www.emalahleni.gov.za/api/`, with admin at `/admin/`, media at `/media/` and collected static at `/static/`.
+- `FORCE_SCRIPT_NAME` is empty; `STATIC_URL='/static/'`, `MEDIA_URL='/media/'`, `STATIC_ROOT=python/staticfiles/`.
+- `SECURE_PROXY_SSL_HEADER` trusts `X-Forwarded-Proto: https` from Apache, so absolute media/CSRF URLs stay on HTTPS.
+- `ALLOWED_HOSTS` keeps `www`/apex, loopback, `172.20.17.16` and `172.20.17.98`; `CSRF_TRUSTED_ORIGINS` mirrors the browser origins.
+
+### CORS for hosted + preview frontends (shipped)
+- Exact origins: `https://www.emalahleni.gov.za`, `http://172.20.17.98:3002`, `https://elmcop.netlify.app`, `https://councilportalv2-frontend.vercel.app`, `https://elmcop.vercel.app`.
+- `CORS_ALLOWED_ORIGIN_REGEXES` covers per-deploy Vercel preview hostnames (`<project>-<hash>-<team>.vercel.app`), fixing "access denied" on previews.
+- Verified with `OPTIONS /api/auth/token/` (200 + `Access-Control-Allow-Origin`) and a browser login on `elmcop.vercel.app`.
+
+### Service Requests (shipped, verified)
+- Backend `service_requests` app: ward-scoped list/create, detail, messages and attachment upload backed by Supabase (`service_requests`, `service_request_messages`, `service_request_attachments`, `service_request_status_history`, `service_points`).
+- Routes: `GET/POST /api/service-requests/`, `GET /api/service-requests/<id>/`, `GET/POST /api/service-requests/<id>/messages/`.
+- The hosted page `/dashboard/service-requests` now loads (previously `API: 404` because the app was missing from this branch).
+
+### Fixes
+- **Complaint replies 502** — the gateway selected the invalid `user.full_name` embed (PostgREST 400). Now selects `author_name`; serializer falls back to `Staff`/`User`.
+- **Dashboard "Unfiled documents" link** — pointed at `/dashboard/files` (no such route); now `/dashboard/assets`. Committed on frontend `main` as `9659dcd`, **not yet pushed**.
+- Repo fast-forwarded to backend `main` `d023b42` (adds `service_requests`, gallery cover work, build-script approvals); deployment config re-applied on top.
+
+### Quality
+- **47 tests passing** for `complaints` + `service_requests`; `manage.py check` clean; Next.js production build compiles (20 routes, TypeScript clean).
+- Apache vhost validated with `httpd -t`, service restarted; redirect chain confirmed `/ecop/login` → 200 at the Vercel URL.
+
+### Current service map
+| Service | URL |
+|---|---|
+| Frontend (hosted) | https://elmcop.vercel.app |
+| Netlify mirror | https://elmcop.netlify.app |
+| Public entry | https://www.emalahleni.gov.za |
+| Portal redirect | https://www.emalahleni.gov.za/ecop → 302 → Vercel |
+| Backend API | https://www.emalahleni.gov.za/api/ (Django `172.20.17.98:8000`) |
+| Django admin | https://www.emalahleni.gov.za/admin/ (admin / admin123) |
+| Media / static | https://www.emalahleni.gov.za/media/, `/static/` |
+
+### Known follow-ups
+- Push frontend `main` (`9659dcd`) so Vercel redeploys the dashboard link fix, then bump the parent submodule pointer.
+- Fix the production Docker frontend image (`pnpm` build-script approval) and add CI/CD for backend tests + Next.js build.
+- Name an audience for `libray` / `councillors-pack`; decide whether committee nesting widens document access.
+- S3 storage and Meeting Archive v1.
+
+---
+
+*Prepared by GitHub Copilot on 2026-10-20; updated 2026-12-04*
