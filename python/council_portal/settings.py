@@ -311,6 +311,41 @@ DEFAULT_NEW_USER_PASSWORD = os.environ.get(
 )
 
 
+# ─── Feature modules ────────────────────────────────────────
+
+def _env_flag(name, default=True):
+    """Read a boolean env switch; absent means *default*."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# Deployment-wide module switches. Per-user entitlement stays in Django
+# permissions (accounts.features.FEATURES); a module flag only decides
+# whether the feature exists in this environment at all.
+FEATURE_SHARING_ENABLED = _env_flag('FEATURE_SHARING_ENABLED', True)
+FEATURE_COMMENTS_ENABLED = _env_flag('FEATURE_COMMENTS_ENABLED', True)
+FEATURE_RATINGS_ENABLED = _env_flag('FEATURE_RATINGS_ENABLED', True)
+FEATURE_CALENDAR_ENABLED = _env_flag('FEATURE_CALENDAR_ENABLED', True)
+# Archive ships disabled until the Meeting Archive v1 is implemented.
+FEATURE_ARCHIVE_ENABLED = _env_flag('FEATURE_ARCHIVE_ENABLED', False)
+FEATURE_COMPLAINTS_ENABLED = _env_flag('FEATURE_COMPLAINTS_ENABLED', True)
+FEATURE_SERVICE_REQUESTS_ENABLED = _env_flag(
+    'FEATURE_SERVICE_REQUESTS_ENABLED', True,
+)
+FEATURE_ANALYTICS_ENABLED = _env_flag('FEATURE_ANALYTICS_ENABLED', True)
+FEATURE_DOCUMENT_HEALTH_ENABLED = _env_flag(
+    'FEATURE_DOCUMENT_HEALTH_ENABLED', True,
+)
+FEATURE_ACCESS_ADMIN_ENABLED = _env_flag(
+    'FEATURE_ACCESS_ADMIN_ENABLED', True,
+)
+FEATURE_CONTENT_MANAGEMENT_ENABLED = _env_flag(
+    'FEATURE_CONTENT_MANAGEMENT_ENABLED', True,
+)
+
+
 # ─── Django REST Framework ──────────────────────────────────
 
 REST_FRAMEWORK = {

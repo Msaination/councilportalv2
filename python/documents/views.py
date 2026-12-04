@@ -25,11 +25,13 @@ try:
 except ImportError:  # e.g. Windows without libmagic installed
     HAS_LIBMAGIC = False
 
+from accounts.features import feature_enabled, feature_map_for
 from accounts.models import UserProfile, get_active_team
 from accounts.permissions import (
-    CanManageContent, CanShareFiles, CanViewDocumentHealth,
-    PasswordChangeRequired,
+    CanCommentOnFiles, CanManageContent, CanRateFiles, CanShareFiles,
+    CanViewDocumentHealth, CanViewPlatformStats, PasswordChangeRequired,
 )
+from accounts.serializers import CAPABILITY_PERMISSIONS
 
 from . import health
 from .models import (
@@ -659,6 +661,9 @@ class SharedLinkViewSet(mixins.ListModelMixin,
 
 
 def _get_active_share(token):
+    # A switched-off sharing module kills existing public links immediately.
+    if not feature_enabled('sharing'):
+        raise Http404()
     try:
         shared_link = SharedLink.objects.select_related(
             'file', 'file__category',
@@ -732,7 +737,7 @@ class CommentViewSet(viewsets.ModelViewSet):
     """
     serializer_class = CommentSerializer
     permission_classes = [
-        permissions.IsAuthenticated, PasswordChangeRequired,
+        permissions.IsAuthenticated, CanCommentOnFiles, PasswordChangeRequired,
     ]
 
     def get_queryset(self):
@@ -788,7 +793,7 @@ class RatingViewSet(viewsets.ModelViewSet):
     """
     serializer_class = RatingSerializer
     permission_classes = [
-        permissions.IsAuthenticated, PasswordChangeRequired,
+        permissions.IsAuthenticated, CanRateFiles, PasswordChangeRequired,
     ]
 
     def get_queryset(self):
@@ -798,15 +803,13 @@ class RatingViewSet(viewsets.ModelViewSet):
 # ─── Statistics (admin only) ────────────────────────────────
 
 class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
-    """Download / upload logs and summary totals — staff only."""
-    permission_classes = [
-        permissions.IsAdminUser, PasswordChangeRequired,
-    ]
+    """Download / upload logs and summary totals — staff or granted analysts."""
+    permission_classes = [CanViewPlatformStats, PasswordChangeRequired]
 
     def get_permissions(self):
         """`document-health` is also open to committee owners, who receive a
         report scoped to their own committees. The log endpoints stay
-        staff-only: they expose every user's activity across the portal.
+        platform-wide: they expose every user's activity across the portal.
         """
         if getattr(self, 'action', None) == 'document_health':
             return [
@@ -868,6 +871,34 @@ def current_user(request):
     """Return the current authenticated user + their groups and workspace."""
     active_team = get_active_team(request.user)
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
+    capabilities = {
+        name: (request.user.is_superuser or
+               request.user.has_perm(permission))
+        for name, permission in CAPABILITY_PERMISSIONS.items()
+    }
+    # Membership is enough to see the committee you belong to; managing it is
+    # a separate capability.
+    capabilities['view_teams'] = (
+        capabilities['view_teams'] or
+        request.user.team_memberships.exists()
+    )
+    # Staff retain platform-wide analytics and meeting CRUD; the capabilities
+    # let non-staff analysts/clarks do the same without entering Django admin.
+    for staff_capability in (
+        'view_platform_stats', 'view_meetings', 'manage_meetings',
+    ):
+        capabilities[staff_capability] = (
+            capabilities[staff_capability] or request.user.is_staff
+        )
+    # Staff see the whole portal's Document Management health; committee
+    # owners see their own slice. Mirrors CanViewDocumentHealth.
+    capabilities['view_document_health'] = (
+        capabilities['view_document_health'] or
+        request.user.is_staff or
+        request.user.team_memberships.filter(
+            role__in=('owner', 'admin'),
+        ).exists()
+    )
     return Response({
         'id': request.user.id,
         'username': request.user.username,
@@ -878,28 +909,8 @@ def current_user(request):
         'is_staff': request.user.is_staff,
         'avatar': (request.build_absolute_uri(profile.avatar.url)
                    if profile.avatar else ''),
-        'capabilities': {
-            'view_teams': (
-                request.user.is_superuser or
-                request.user.has_perm('accounts.view_teams') or
-                request.user.team_memberships.exists()
-            ),
-            'share_files': (request.user.is_superuser or
-                            request.user.has_perm('documents.share_files')),
-            'edit_employee_numbers': (
-                request.user.is_superuser or
-                request.user.has_perm('accounts.edit_employee_numbers')),
-            'manage_access': request.user.is_superuser,
-            # Staff see the whole portal's Document Management health;
-            # committee owners see their own slice. Mirrors
-            # accounts.permissions.CanViewDocumentHealth.
-            'view_document_health': (
-                request.user.is_staff or
-                request.user.is_superuser or
-                request.user.team_memberships.filter(
-                    role__in=('owner', 'admin'),
-                ).exists()),
-        },
+        'capabilities': capabilities,
+        'features': feature_map_for(request.user),
         'must_change_password': profile.must_change_password,
         'active_team': ({
             'id': active_team.id,

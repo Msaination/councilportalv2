@@ -4,7 +4,7 @@ A cloud-native Digital Asset Management solution: **Create once, reimagine every
 
 **Stack**: React Next.js (Server Actions + Turbopack) · Django REST Framework (JWT) · PostgreSQL · Shadcn UI · Tailwind CSS · Docker
 
-**Last updated:** 25 November 2026
+**Last updated:** 4 December 2026
 
 ---
 
@@ -213,6 +213,40 @@ Rule of thumb: **hierarchy lives in the folder tree and the committee tree, not 
 3. **Capabilities express features** — never encode them in team roles or folder ACLs.
 4. **Folder ACL expresses sensitivity** — grant at the highest folder, mark confidential folders non-shareable.
 
+### Feature modules & switches
+
+`accounts/features.py` is the single registry. A module is usable only when
+**all three** gates pass:
+
+1. **Module switch** — `FEATURE_*_ENABLED` settings/env flags, applied to
+   everyone including the superadmin. Turning a module off hides its nav and
+   returns 403 from its API; data is never deleted.
+2. **Entitlement** — a Django permission (or an owner/admin membership for
+   committee analytics) granted from `/dashboard/access`.
+3. **Scope** — the existing data rules: team membership, `Category.can_view`,
+   and `UserProfile.ward`.
+
+| Module | Capability | Default |
+|---|---|---|
+| Resources | core | on |
+| Content management | `documents.manage_content` | superadmin only |
+| Client sharing | `documents.share_files` | on |
+| Comments / ratings | `documents.comment`, `documents.rate` | granted to new members |
+| Calendar view / manage | `calendar_app.view_meetings`, `calendar_app.manage_meetings` | view for members, manage for staff |
+| Meeting archive | `calendar_app.archive_meetings` | **off** until v1 ships |
+| Complaints gateway | `complaints.view_complaints`, `complaints.escalate_complaints` | granted to new members |
+| Service requests | `service_requests.use_service_requests` | granted to new members |
+| Analytics (platform) | `documents.view_platform_stats` | staff, or granted analyst |
+| Document health | `documents.view_document_health` | staff / committee owner, or granted |
+| Committee administration | `accounts.manage_teams` | superadmin, or granted |
+| Access administration | `accounts.manage_access`, `accounts.edit_employee_numbers` | superadmin, or granted |
+
+`GET /api/auth/me/` returns `features` (module enabled **and** user entitled)
+alongside `capabilities`. The sidebar and route guards read `features`; every
+API endpoint enforces the same capability and module switch server-side.
+New portal-created users receive the ordinary-member capabilities by default;
+the superadmin can revoke any of them.
+
 ---
 
 ## Current Status: MVP Core Complete
@@ -245,7 +279,7 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Dashboard UI | Sidebar, header, asset/collection pages | ✅ Complete |
 | Resource rename | "Collection"/"Documents" → **Resource**; "Asset" → **File**; subcategories → **Subfolders**; consistent across UI + admin | ✅ Complete |
 | Recursive file counts | `Category.total_file_count` — parent folders now report files held in their subfolders instead of `0` | ✅ Complete |
-| Mobile-first navigation | Off-canvas drawer under `md`, hamburger in header, overlay + close button, auto-close on nav click; inline sidebar on desktop | ✅ Complete |
+| Mobile-first navigation | Off-canvas drawer for phones and tablet portrait, hamburger in header, overlay + close button, auto-close on nav click; inline sidebar only for landscape tablets/desktop | ✅ Complete |
 | Calendar redesign | Highlighted meeting days (tint + bold number + count badge + legend), compact mobile grid, per-day agenda panel, day-detail page with time rail and working `#meeting-<id>` deep links | ✅ Complete |
 | Complaint replies | `report_replies` fetched via the gateway; accordion chat view with `from_staff` styling and author attribution | ✅ Complete |
 | Service requests | Ward-scoped ECoP request form; Supabase tables, attachments, status history, chat messages, and Next.js thread UI | ✅ Complete |
@@ -558,8 +592,11 @@ Key behaviours:
 - JWT auth (`access_token` in `localStorage`) with automatic refresh on 401;
   base URL resolved by `getApiBaseUrl()` so LAN clients hit the right host/port.
 - `Preview` component switches on `preview_kind` from API.
-- Mobile-first: sidebar is an off-canvas drawer below `md`; calendar collapses
-  to a compact grid + day agenda; complaint cards stack to one column.
+- Mobile-first with tablet-aware orientation: `sm`/`md` start at 1024px, so
+  Galaxy Tab and iPad **portrait** keep the off-canvas drawer, compact calendar
+  and stacked cards; **landscape** (≥1024px and landscape) returns to the
+  normal multi-column desktop layout. iPad Pro 12.9" portrait (exactly 1024px)
+  gets an orientation media override so its grids stay stacked.
 - Deep links (`#meeting-<id>`) are re-applied after async data loads, since the
   browser's native anchor scroll fires before the element exists.
 - Tailwind styling; loading skeletons; 403/empty states for every list.

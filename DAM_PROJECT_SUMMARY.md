@@ -335,10 +335,12 @@ curl -X POST http://127.0.0.1:8000/api/files/upload/ \
 - Uploads automatically assign the uploader's active team
 
 ### Capabilities & access control (shipped)
-- Superadmin-granted Django permissions: `view_teams`, `share_files`, `edit_employee_numbers`
-- `/dashboard/access` UI for creating users, toggling capabilities, editing employee numbers
-- Category ACL now cascades to files; ratings are ACL-checked; comments validate targets safely
-- Superadmin-only capability management; assigned editors can only change employee numbers
+- Feature registry (`accounts/features.py`): module switches (`FEATURE_*`) plus per-user Django permissions resolve the `features` map returned by `/api/auth/me/`
+- Capabilities: `view_teams`, `manage_teams`, `share_files`, `comment_on_files`, `rate_files`, `edit_employee_numbers`, `manage_access`, `manage_content`, `view_meetings`, `manage_meetings`, `archive_meetings`, `view_platform_stats`, `view_document_health`, `view_complaints`, `escalate_complaints`, `use_service_requests`
+- `/dashboard/access` UI for creating users, toggling capabilities, editing employee numbers; access managers may delegate capabilities, employee editors may not
+- Category ACL now cascades to files; ratings, comments, calendar, complaints and service requests all enforce their capability server-side
+- New portal-created users receive the ordinary-member capabilities by default; the superadmin may revoke any of them
+- Sidebar and route guards read the server-computed `features` map; a switched-off module hides its UI and returns 403 from its API without deleting data
 
 ### Profiles, employee numbers & first-login security (shipped)
 - `/dashboard/profile`: username, email, SA cell number (`0XXXXXXXXX`), bio (500 chars), avatar (≤2 MB), password change

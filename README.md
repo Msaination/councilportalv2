@@ -154,8 +154,8 @@ curl http://127.0.0.1:8000/api/categories/ \
 | `/api/teams/<slug>/members/` | GET/POST | List / add committee members |
 | `/api/teams/<slug>/members/<user_id>/` | DELETE | Remove a committee member |
 | `/api/teams/<slug>/switch/` | POST | Set the active committee workspace |
-| `/api/access/users/` | GET/POST | List users / create user (superadmin, default password) |
-| `/api/access/users/<id>/` | PATCH | Superadmin: capabilities; assigned editors: employee number |
+| `/api/access/users/` | GET/POST | List users (access managers/editors) / create user (`manage_access`, default password) |
+| `/api/access/users/<id>/` | PATCH | Access managers: capabilities; assigned editors: employee number |
 | `/api/profile/` | GET/PATCH | Own profile (username, email, employee no., cell, bio, avatar) |
 | `/api/profile/password/` | POST | Change own password (clears first-login requirement) |
 | `/api/meetings/` | GET/POST | List meetings (`?scope=mine`, `?date=YYYY-MM-DD`, `?include_past=1`) / schedule (staff) |

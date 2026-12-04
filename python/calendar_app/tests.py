@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -45,6 +45,9 @@ class MeetingApiTests(APITestCase):
 
         self.councillors = Group.objects.create(name='Councillors')
         self.alice.groups.add(self.councillors)
+        view_meetings = Permission.objects.get(codename='view_meetings')
+        for user in (self.alice, self.bob):
+            user.user_permissions.add(view_meetings)
 
         now = timezone.now()
         self.global_meeting = Meeting.objects.create(

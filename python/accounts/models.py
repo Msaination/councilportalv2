@@ -84,6 +84,7 @@ class Team(models.Model):
         ordering = ['name']
         permissions = [
             ('view_teams', 'Can view committees and their members'),
+            ('manage_teams', 'Can create and manage committees'),
         ]
 
     def __str__(self):
@@ -241,6 +242,7 @@ class UserProfile(models.Model):
         verbose_name_plural = 'User profiles'
         permissions = [
             ('edit_employee_numbers', 'Can edit employee numbers'),
+            ('manage_access', 'Can manage user access and capabilities'),
         ]
         constraints = [
             # A PR seat number is meaningless for a ward councillor. Existing

@@ -846,6 +846,11 @@ class UploadApiTests(PortalTestCase):
 
 
 class SocialApiTests(PortalTestCase):
+    def setUp(self):
+        super().setUp()
+        grant(self.bob, 'comment')
+        grant(self.bob, 'rate')
+
     def test_comment_on_visible_file_is_created(self):
         self.client.force_authenticate(self.bob)
         response = self.client.post('/api/comments/', {

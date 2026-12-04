@@ -20,6 +20,10 @@ def make_user(username, ward=None):
     profile.save(update_fields=['must_change_password'] + (
         ['ward'] if ward is not None else []
     ))
+    user.user_permissions.add(
+        Permission.objects.get(codename='view_complaints'),
+        Permission.objects.get(codename='escalate_complaints'),
+    )
     return user
 
 

@@ -7,26 +7,28 @@ from django.utils import timezone
 from rest_framework import permissions, viewsets
 from rest_framework.exceptions import ValidationError
 
-from accounts.permissions import PasswordChangeRequired
+from accounts.permissions import (
+    CanManageMeetings, CanViewMeetings, PasswordChangeRequired,
+)
 
 from .models import Meeting
 from .serializers import MeetingSerializer
 
 
-class IsStaffOrReadOnly(permissions.BasePermission):
-    """Read: any authenticated user. Write: staff only."""
-
-    def has_permission(self, request, view):
-        if request.method in permissions.SAFE_METHODS:
-            return bool(request.user and request.user.is_authenticated)
-        return bool(request.user and request.user.is_staff)
-
-
 class MeetingViewSet(viewsets.ModelViewSet):
     serializer_class = MeetingSerializer
     permission_classes = [
-        permissions.IsAuthenticated, PasswordChangeRequired, IsStaffOrReadOnly,
+        permissions.IsAuthenticated, CanViewMeetings, PasswordChangeRequired,
     ]
+
+    def get_permissions(self):
+        """Read: calendar viewers. Write: meeting managers or staff."""
+        if self.request.method not in permissions.SAFE_METHODS:
+            return [
+                permissions.IsAuthenticated(), CanManageMeetings(),
+                PasswordChangeRequired(),
+            ]
+        return super().get_permissions()
 
     def get_queryset(self):
         user = self.request.user

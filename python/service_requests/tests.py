@@ -1,6 +1,6 @@
 from unittest import mock
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
@@ -11,6 +11,9 @@ def make_user(username, ward=None):
     profile.must_change_password = False
     profile.ward = ward
     profile.save(update_fields=['must_change_password', 'ward'])
+    user.user_permissions.add(
+        Permission.objects.get(codename='use_service_requests'),
+    )
     return user
 
 

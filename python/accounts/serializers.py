@@ -16,8 +16,21 @@ User = get_user_model()
 
 CAPABILITY_PERMISSIONS = {
     'view_teams': 'accounts.view_teams',
+    'manage_teams': 'accounts.manage_teams',
     'share_files': 'documents.share_files',
+    'comment_on_files': 'documents.comment',
+    'rate_files': 'documents.rate',
     'edit_employee_numbers': 'accounts.edit_employee_numbers',
+    'manage_access': 'accounts.manage_access',
+    'manage_content': 'documents.manage_content',
+    'view_meetings': 'calendar_app.view_meetings',
+    'manage_meetings': 'calendar_app.manage_meetings',
+    'archive_meetings': 'calendar_app.archive_meetings',
+    'view_platform_stats': 'documents.view_platform_stats',
+    'view_document_health': 'documents.view_document_health',
+    'view_complaints': 'complaints.view_complaints',
+    'escalate_complaints': 'complaints.escalate_complaints',
+    'use_service_requests': 'service_requests.use_service_requests',
 }
 
 
@@ -167,8 +180,35 @@ class UserAccessSerializer(serializers.ModelSerializer):
         source='profile.must_change_password', read_only=True,
     )
     view_teams = serializers.BooleanField(write_only=True, required=False)
+    manage_teams = serializers.BooleanField(write_only=True, required=False)
     share_files = serializers.BooleanField(write_only=True, required=False)
+    comment_on_files = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    rate_files = serializers.BooleanField(write_only=True, required=False)
     edit_employee_numbers = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    manage_access = serializers.BooleanField(write_only=True, required=False)
+    manage_content = serializers.BooleanField(write_only=True, required=False)
+    view_meetings = serializers.BooleanField(write_only=True, required=False)
+    manage_meetings = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    archive_meetings = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    view_platform_stats = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    view_document_health = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    view_complaints = serializers.BooleanField(write_only=True, required=False)
+    escalate_complaints = serializers.BooleanField(
+        write_only=True, required=False,
+    )
+    use_service_requests = serializers.BooleanField(
         write_only=True, required=False,
     )
 
@@ -178,7 +218,12 @@ class UserAccessSerializer(serializers.ModelSerializer):
             'id', 'username', 'first_name', 'last_name',
             'email', 'employee_number', 'cell_number', 'ward',
             'must_change_password', 'is_superuser', 'capabilities',
-            'view_teams', 'share_files', 'edit_employee_numbers'
+            'view_teams', 'manage_teams', 'share_files',
+            'comment_on_files', 'rate_files', 'edit_employee_numbers',
+            'manage_access', 'manage_content', 'view_meetings',
+            'manage_meetings', 'archive_meetings', 'view_platform_stats',
+            'view_document_health', 'view_complaints',
+            'escalate_complaints', 'use_service_requests',
         )
         read_only_fields = ('username', 'is_superuser')
 

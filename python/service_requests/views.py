@@ -7,7 +7,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from accounts.models import UserProfile
-from accounts.permissions import PasswordChangeRequired
+from accounts.permissions import CanUseServiceRequests, PasswordChangeRequired
 
 from .client import (
     create_service_request, create_service_request_message,
@@ -36,7 +36,10 @@ def _reporter_name(user):
 
 
 class ServiceRequestViewSet(viewsets.ViewSet):
-    permission_classes = [permissions.IsAuthenticated, PasswordChangeRequired]
+    permission_classes = [
+        permissions.IsAuthenticated, CanUseServiceRequests,
+        PasswordChangeRequired,
+    ]
     parser_classes = [JSONParser, FormParser, MultiPartParser]
 
     def list(self, request):

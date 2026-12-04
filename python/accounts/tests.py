@@ -103,7 +103,9 @@ class TeamCrudTests(TeamApiTestCase):
         self.assertEqual(results(self.client.get('/api/teams/')), [])
 
         self.client.force_authenticate(self.admin)
-        self.assertEqual(len(results(self.client.get('/api/teams/'))), 1)
+        rows = [row for row in results(self.client.get('/api/teams/'))
+                if row['slug'] == 'alpha']
+        self.assertEqual(len(rows), 1)
 
     def test_member_can_list_teams_without_explicit_view_permission(self):
         team = Team.objects.create(name='Beta', created_by=self.owner)
@@ -159,7 +161,7 @@ class TeamCrudTests(TeamApiTestCase):
         self.client.force_authenticate(self.owner)
         self.assertEqual(
             self.client.delete('/api/teams/alpha/').status_code, 204)
-        self.assertFalse(Team.objects.exists())
+        self.assertFalse(Team.objects.filter(slug='alpha').exists())
 
 
 class TeamCanManageFlagTests(TeamApiTestCase):
@@ -179,7 +181,7 @@ class TeamCanManageFlagTests(TeamApiTestCase):
     def _row(self, user):
         self.client.force_authenticate(user)
         response = self.client.get('/api/teams/')
-        rows = results(response)
+        rows = [row for row in results(response) if row['id'] == self.team.id]
         self.assertEqual(len(rows), 1)
         return rows[0]
 
@@ -340,7 +342,9 @@ class CapabilityTests(TeamApiTestCase):
                 '/api/teams/', {'name': 'X'}, format='json')
             self.assertEqual(response.status_code, 403, user.username)
 
-        self.assertFalse(Team.objects.exists())
+        # The RESTRICTED ACCESS committee is seeded by migration; only the
+        # attempted team must be absent.
+        self.assertFalse(Team.objects.filter(name='X').exists())
 
     def test_admin_can_create_a_committee(self):
         self.client.force_authenticate(self.admin)

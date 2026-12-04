@@ -9,9 +9,12 @@ from rest_framework.decorators import (
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from .features import feature_map_for
 from .models import Membership, Team, UserProfile
 from .permissions import (
-    CanEditEmployeeNumbers, CanViewTeams, IsSuperUser, PasswordChangeRequired,
+    CanManageAccess, CanManageTeams, CanViewUserAccess, CanViewTeams,
+    MANAGE_ACCESS, MANAGE_TEAMS, PasswordChangeRequired,
+    grant_default_capabilities,
 )
 from .serializers import (
     CAPABILITY_PERMISSIONS, ChangePasswordSerializer, MembershipSerializer,
@@ -35,10 +38,10 @@ class TeamViewSet(viewsets.ModelViewSet):
     lookup_field = 'slug'
 
     def get_permissions(self):
-        """Reads: any authenticated user. Creating a committee: admin only."""
+        """Reads: any authenticated user. Creating a committee: managers."""
         if self.action == 'create':
             return [
-                permissions.IsAuthenticated(), IsSuperUser(),
+                permissions.IsAuthenticated(), CanManageTeams(),
                 PasswordChangeRequired(),
             ]
         return super().get_permissions()
@@ -55,10 +58,12 @@ class TeamViewSet(viewsets.ModelViewSet):
         return team.memberships.filter(user=self.request.user).first()
 
     def _can_manage(self, team):
-        """Only owners/admins (or staff) can mutate committee membership."""
+        """Only owners/admins (or staff/committee managers) may mutate."""
         membership = self._membership(team)
-        return self.request.user.is_staff or bool(
-            membership and membership.can_manage,
+        return bool(
+            self.request.user.is_staff or
+            self.request.user.has_perm(MANAGE_TEAMS) or
+            (membership and membership.can_manage)
         )
 
     def perform_create(self, serializer):
@@ -150,15 +155,28 @@ class UserAccessViewSet(mixins.ListModelMixin,
                         viewsets.GenericViewSet):
     """Superadmin manages users/capabilities; editors manage employee numbers."""
     serializer_class = UserAccessSerializer
-    permission_classes = [CanEditEmployeeNumbers, PasswordChangeRequired]
+    permission_classes = [CanViewUserAccess, PasswordChangeRequired]
     queryset = User.objects.order_by('username')
     http_method_names = ['get', 'post', 'patch', 'put', 'head', 'options']
 
+    def get_permissions(self):
+        """Listing/editing employee data uses edit_employee_numbers; creating
+        users and changing capabilities requires manage_access."""
+        if self.action == 'create':
+            return [
+                permissions.IsAuthenticated(), CanManageAccess(),
+                PasswordChangeRequired(),
+            ]
+        return super().get_permissions()
+
+    def _can_manage_access(self, user):
+        return bool(user.is_superuser or user.has_perm(MANAGE_ACCESS))
+
     def create(self, request, *args, **kwargs):
         """Create a user with the default password and a forced change."""
-        if not request.user.is_superuser:
+        if not self._can_manage_access(request.user):
             return Response(
-                {'detail': 'Only the superadmin can create users.'},
+                {'detail': 'Only an access manager can create users.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
         serializer = UserCreateSerializer(data=request.data)
@@ -179,6 +197,9 @@ class UserAccessViewSet(mixins.ListModelMixin,
         profile.save(update_fields=[
             'employee_number', 'cell_number', 'must_change_password',
         ])
+        # Ordinary-member features are on by default; the superadmin can
+        # revoke any of them from /dashboard/access.
+        grant_default_capabilities(user)
         user.refresh_from_db()
         # The post_save signal already mirrored this user (with the default
         # password's hash) to Authentik, so Council SSO works immediately.
@@ -191,11 +212,19 @@ class UserAccessViewSet(mixins.ListModelMixin,
         )
 
     def update(self, request, *args, **kwargs):
-        if (not request.user.is_superuser and
+        if (not self._can_manage_access(request.user) and
                 set(CAPABILITY_PERMISSIONS) & set(request.data)):
             return Response(
-                {'detail': 'Only the superadmin can change capabilities.'},
+                {'detail': 'Only an access manager can change capabilities.'},
                 status=status.HTTP_403_FORBIDDEN,
+            )
+        target = self.get_object()
+        if (target.pk == request.user.pk and
+                not request.user.is_superuser and
+                request.data.get('manage_access') is False):
+            return Response(
+                {'detail': 'You cannot revoke your own access management.'},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         return super().update(request, *args, **kwargs)
 

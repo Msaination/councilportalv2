@@ -18,7 +18,9 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from accounts.models import UserProfile, get_active_team
-from accounts.permissions import PasswordChangeRequired
+from accounts.permissions import (
+    CanEscalateComplaints, CanViewComplaints, PasswordChangeRequired,
+)
 
 from .client import (
     create_complaint, create_complaint_reply, escalate_complaint,
@@ -74,7 +76,18 @@ def reporter_name(user):
 
 
 class ComplaintViewSet(viewsets.ViewSet):
-    permission_classes = [permissions.IsAuthenticated, PasswordChangeRequired]
+    permission_classes = [
+        permissions.IsAuthenticated, CanViewComplaints,
+        PasswordChangeRequired,
+    ]
+
+    def get_permissions(self):
+        if getattr(self, 'action', None) == 'escalate':
+            return [
+                permissions.IsAuthenticated(), CanEscalateComplaints(),
+                PasswordChangeRequired(),
+            ]
+        return super().get_permissions()
 
     def list(self, request):
         """Complaints belonging to the requesting user's ward."""

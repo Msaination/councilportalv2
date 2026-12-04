@@ -1,0 +1,188 @@
+"""Focused tests for the feature registry, capability gates, and module switches."""
+
+from django.contrib.auth.models import Permission, User
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from accounts.permissions import grant_default_capabilities
+from documents.models import Category, SharedLink, StoredFile
+
+from .models import Membership, Team, UserProfile
+
+
+def make_user(username, **kwargs):
+    user = User.objects.create_user(
+        username=username, password='pass12345', **kwargs,
+    )
+    profile = user.profile
+    profile.must_change_password = False
+    profile.save(update_fields=['must_change_password'])
+    return user
+
+
+def grant(user, codename):
+    user.user_permissions.add(Permission.objects.get(codename=codename))
+
+
+@override_settings(AUTHENTIK_API_URL='')
+class FeatureRegistryTests(APITestCase):
+    def setUp(self):
+        self.admin = make_user(
+            'root', is_staff=True, is_superuser=True,
+        )
+        self.user = make_user('councillor')
+
+    def test_portal_created_users_get_ordinary_member_capabilities(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/access/users/', {
+            'username': 'newcouncillor',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        created = User.objects.get(username='newcouncillor')
+        for codename in (
+            'comment', 'rate', 'view_meetings', 'view_complaints',
+            'escalate_complaints', 'use_service_requests',
+        ):
+            self.assertTrue(
+                created.has_perm(self._permission_label(codename)),
+                codename,
+            )
+
+    @staticmethod
+    def _permission_label(codename):
+        permission = Permission.objects.get(codename=codename)
+        return (
+            f'{permission.content_type.app_label}.'
+            f'{permission.codename}'
+        )
+
+    def test_me_reports_feature_map(self):
+        grant_default_capabilities(self.user)
+        self.client.force_authenticate(self.user)
+        response = self.client.get('/api/auth/me/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['features']['resources'])
+        self.assertTrue(response.data['features']['comments'])
+        self.assertFalse(response.data['features']['sharing'])
+        # Archive is not implemented, so its module switch defaults off.
+        self.assertFalse(response.data['features']['archive'])
+
+    def test_staff_feature_map_keeps_platform_tools(self):
+        staff = make_user('staff', is_staff=True)
+        self.client.force_authenticate(staff)
+        response = self.client.get('/api/auth/me/')
+
+        self.assertTrue(response.data['features']['calendar'])
+        self.assertTrue(response.data['features']['analytics'])
+        self.assertTrue(response.data['features']['document_health'])
+        # Staff status alone is not access administration.
+        self.assertFalse(response.data['features']['access_admin'])
+
+    @override_settings(FEATURE_COMPLAINTS_ENABLED=False)
+    def test_module_switch_blocks_api_even_with_capability(self):
+        grant(self.user, 'view_complaints')
+        self.client.force_authenticate(self.user)
+
+        self.assertEqual(
+            self.client.get('/api/complaints/').status_code, 403,
+        )
+        self.client.force_authenticate(self.user)
+        me = self.client.get('/api/auth/me/')
+        self.assertFalse(me.data['features']['complaints'])
+
+    @override_settings(FEATURE_SHARING_ENABLED=False)
+    def test_sharing_module_off_blocks_link_management(self):
+        grant(self.user, 'share_files')
+        self.client.force_authenticate(self.user)
+        self.assertEqual(
+            self.client.get('/api/shared-links/').status_code, 403,
+        )
+
+    def test_public_share_dies_when_sharing_is_switched_off(self):
+        category = Category.objects.create(title='Public', slug='public')
+        category.access_users.add(self.user)
+        file_obj = StoredFile.objects.create(
+            category=category,
+            title='Agenda',
+            slug='agenda',
+            storage=StoredFile.StorageKind.EXTERNAL,
+            external_url='https://example.com/agenda.pdf',
+            mime_type='application/pdf',
+        )
+        shared = SharedLink.objects.create(
+            file=file_obj, created_by=self.user,
+        )
+
+        response = self.client.get(f'/api/shared/{shared.token}/')
+        self.assertEqual(response.status_code, 200)
+
+        with override_settings(FEATURE_SHARING_ENABLED=False):
+            response = self.client.get(f'/api/shared/{shared.token}/')
+            self.assertEqual(response.status_code, 404)
+
+    def test_calendar_view_requires_its_capability(self):
+        self.client.force_authenticate(self.user)
+        self.assertEqual(
+            self.client.get('/api/meetings/').status_code, 403,
+        )
+
+        grant(self.user, 'view_meetings')
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(
+            self.client.get('/api/meetings/').status_code, 200,
+        )
+
+    def test_comment_requires_its_capability(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.post('/api/comments/', {
+            'content_type': 1, 'object_id': 1, 'text': 'Hello',
+        }, format='json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_manage_teams_capability_allows_committee_creation(self):
+        grant(self.user, 'manage_teams')
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+
+        response = self.client.post(
+            '/api/teams/', {'name': 'Section 79'}, format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Membership.objects.filter(
+            team__slug='section-79', user=self.user,
+            role=Membership.Role.OWNER,
+        ).exists())
+
+    def test_manage_access_capability_can_create_and_grant(self):
+        grant(self.user, 'manage_access')
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+
+        created = self.client.post('/api/access/users/', {
+            'username': 'delegated-user',
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+
+        target = User.objects.get(username='delegated-user')
+        updated = self.client.patch(
+            f'/api/access/users/{target.id}/',
+            {'share_files': True}, format='json',
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertTrue(updated.data['capabilities']['share_files'])
+
+    def test_access_manager_cannot_revoke_own_access(self):
+        grant(self.user, 'manage_access')
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+
+        response = self.client.patch(
+            f'/api/access/users/{self.user.id}/',
+            {'manage_access': False}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.has_perm('accounts.manage_access'))

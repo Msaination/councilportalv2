@@ -348,6 +348,11 @@ class StoredFile(models.Model):
         verbose_name = 'File'
         verbose_name_plural = 'Files'
         ordering = ['-created']
+        permissions = [
+            ('manage_content', 'Can upload, edit and remove resources'),
+            ('view_platform_stats', 'Can view portal-wide statistics'),
+            ('view_document_health', 'Can view the document health report'),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -429,6 +434,9 @@ class Comment(models.Model):
         verbose_name = 'Comment'
         verbose_name_plural = 'Comments'
         ordering = ['created']
+        permissions = [
+            ('comment', 'Can comment on resources'),
+        ]
 
     def __str__(self):
         return f'Comment by {self.user} on {self.content_type}:{self.object_id}'
@@ -453,6 +461,9 @@ class Rating(models.Model):
         verbose_name_plural = 'Ratings'
         unique_together = ('content_type', 'object_id', 'user')
         ordering = ['-value']
+        permissions = [
+            ('rate', 'Can rate resources'),
+        ]
 
     def __str__(self):
         return f'{self.value}★ by {self.user}'

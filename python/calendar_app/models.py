@@ -46,6 +46,11 @@ class Meeting(models.Model):
 
     class Meta:
         ordering = ['starts_at']
+        permissions = [
+            ('view_meetings', 'Can view the meeting calendar'),
+            ('manage_meetings', 'Can create and manage meetings'),
+            ('archive_meetings', 'Can open sealed meeting archives'),
+        ]
 
     def __str__(self):
         return f'{self.title} — {self.starts_at:%Y-%m-%d %H:%M}'
