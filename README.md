@@ -70,7 +70,7 @@ A full-stack council portal and digital asset management (DAM) platform for muni
 #### 1. Clone the repository
 
 ```bash
-git clone https://github.com/Msaination/councilportalv2.git
+git clone --recurse-submodules https://github.com/Msaination/councilportalv2.git
 cd councilportalv2
 ```
 
@@ -110,6 +110,38 @@ pnpm dev
 ```
 
 **App:** http://localhost:3000
+
+#### 4. Process management (PM2) — ECoP servers
+
+`ecosystem.config.js` in the project root defines the two ECoP processes:
+
+| Process | Runs | Binds |
+|---|---|---|
+| `ecop-api` | Django (`manage.py runserver --noreload`) | `172.20.17.98:8000` |
+| `ecop-web` | Optional local Next.js (`next start`) | `172.20.17.98:3002` |
+
+The **public frontend is hosted on Vercel** (`https://elmcop.vercel.app`);
+Apache's `/ecop` redirects there, so `ecop-web` is only a local fallback and
+requires `npm run build` in `frontend/` before it can serve.
+
+```powershell
+# PM2 may not be on PATH; the global npm bin is usually:
+#   C:\Users\<you>\AppData\Roaming\npm\pm2.cmd
+
+pm2 start ecosystem.config.js              # start both
+pm2 start ecosystem.config.js --only ecop-api
+pm2 status                                 # what is running
+pm2 logs ecop-api                          # tail logs
+pm2 restart ecop-api                       # after code/.env changes
+pm2 stop ecop-web                          # stop one
+pm2 delete all                             # remove all definitions
+pm2 save                                   # persist the process list
+```
+
+Ports and host are overridable without editing the file:
+`ECOP_HOST`, `ECOP_API_PORT`, `ECOP_WEB_PORT` (e.g.
+`$env:ECOP_API_PORT='8001'; pm2 start ecosystem.config.js --only ecop-api`).
+Logs go to `logs/` (gitignored) — `api-out.log`, `api-error.log`, `web-*.log`.
 
 ---
 
