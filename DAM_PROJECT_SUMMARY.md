@@ -44,7 +44,7 @@ Built a full-stack Digital Asset Management (DAM) platform from scratch, migrati
 
 **6 models created** in `documents/models.py`:
 
-1. **Category** — Recursive self-referencing tree for collections
+1. **Category** — Recursive self-referencing tree for resources
    - ACL via `access_groups`/`access_users` M2M fields
    - `owner`, `is_published`, `ordering` fields
    - Image field for category icons
@@ -137,7 +137,7 @@ Built a full-stack Digital Asset Management (DAM) platform from scratch, migrati
 | File | Purpose |
 |---|---|
 | `app/dashboard/layout.tsx` | Dashboard layout (sidebar + header + auth guard) |
-| `app/dashboard/page.tsx` | Dashboard home with stats cards + collections |
+| `app/dashboard/page.tsx` | Dashboard home with stats cards + resources |
 | `app/dashboard/assets/page.tsx` | Asset management (grid/table toggle, sort, filter) |
 | `app/dashboard/assets/[id]/page.tsx` | Asset detail (preview, rating, comments, download) |
 | `app/dashboard/collections/page.tsx` | Collection browser with search |
@@ -248,7 +248,7 @@ docker compose up -d --build
 
 ### Priority 4: Meeting Archive
 - Per-meeting permanent resource folders — design agreed in `PORTAL_PLAN.md` §7
-- v1: `archive_category` + `is_archive`, folder on meeting creation, archive link on past meetings, deletion guards, **ACL copy**
+- v1: `archive_category` + `is_archive`, archive 24 hours after the meeting ends, archive link on past meetings, deletion guards, **ACL copy**
 
 ### Priority 5: CI/CD
 - GitHub Actions: run the backend suite and the Next.js build on every push.
@@ -349,10 +349,10 @@ curl -X POST http://127.0.0.1:8000/api/files/upload/ \
 - Forced first-login change: login redirects to the profile page; all normal APIs return 403 until the password is changed
 
 ### Calendar application (shipped)
-- New `calendar_app` with `Meeting` (title, description, location, start/end, team, attendees, groups, related collection/document)
+- New `calendar_app` with `Meeting` (title, description, location, start/end, team, attendees, groups, related resource/file)
 - Month grid + upcoming sidebar (`/dashboard/calendar`), plus standalone `/calendar`
 - **My meetings / All meetings** filter; `?date=YYYY-MM-DD` day filter
-- Clickable dates → day view; clickable times → related document, collection, or meeting detail page
+- Clickable dates → day view; clickable times → related document, resource, or meeting detail page
 - Staff-only create/delete; upcoming meetings card on the dashboard home
 
 ### Quality & fixes

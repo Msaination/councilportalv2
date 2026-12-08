@@ -71,5 +71,30 @@ class MeetingViewSet(viewsets.ModelViewSet):
 
         return qs
 
+    def list(self, request, *args, **kwargs):
+        """Archive due meetings before rendering the calendar."""
+        from .archive import archive_due_meetings
+
+        archive_due_meetings()
+        return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        """A detail view is also a natural point to close overdue archives."""
+        from .archive import archive_due_meetings
+
+        archive_due_meetings()
+        return super().retrieve(request, *args, **kwargs)
+
     def perform_create(self, serializer):
+        # Documents stay in the meeting's normal committee folder while the
+        # meeting is upcoming. No archive folder is created yet.
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        from .archive import archive_meeting
+
+        meeting = serializer.save()
+        # A meeting edited after its 24-hour staging window closes is
+        # archived immediately.
+        if meeting.is_archive_due:
+            archive_meeting(meeting)

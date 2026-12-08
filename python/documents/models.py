@@ -110,6 +110,39 @@ def _nearest_acl(obj):
     return team_id, group_ids, user_ids
 
 
+def _in_sealed_archive(obj):
+    """True when *obj* is, or sits inside, a sealed meeting archive.
+
+    Sealing freezes the record; the flags live on the folder, so files
+    inside it resolve through the enclosing chain rather than their own.
+    """
+    for node in _acl_chain(obj):
+        if getattr(node, 'is_archive', False) and getattr(
+                node, 'archived_at', None):
+            return True
+    return False
+
+
+def _is_archive_navigation(obj):
+    """The archive root and its year buckets: structure, not content.
+
+    Browsable by any authenticated user so members can drill down to the
+    years and meetings. Every meeting folder beneath them still gates
+    itself — hidden until sealed, then its own committee allowlist — so
+    this reveals only the shape of the archive, never its records.
+    """
+    from calendar_app.archive import ARCHIVE_ROOT_SLUG
+
+    if getattr(obj, '_meta', None) is None:
+        return False
+    if obj._meta.label_lower != 'documents.category':
+        return False
+    if obj.slug == ARCHIVE_ROOT_SLUG:
+        return True
+    parent = getattr(obj, 'parent', None)
+    return parent is not None and parent.slug == ARCHIVE_ROOT_SLUG
+
+
 def _can_view(obj, user):
     """Return True if *user* is allowed to view *obj* (Category or StoredFile).
 
@@ -119,11 +152,28 @@ def _can_view(obj, user):
     folder tree, so a permission stated on SECTION 79 also covers
     SECTION 79 / Technical Services, and one stated on a single subfolder
     covers only that subfolder's branch.
+
+    Unsealed meeting archives are additionally hidden from ordinary members:
+    the pre-meeting folder exists so staff can stage the agenda, but members
+    open it only once the meeting ends and the folder is sealed. Staff,
+    superusers and archive holders always open it.
     """
     if user.is_superuser:
         return True
     if not getattr(obj, 'is_published', True):
         return False
+
+    if _is_archive_navigation(obj):
+        return True
+
+    if getattr(obj, 'is_archive', False) and not getattr(
+            obj, 'archived_at', None):
+        # Per-meeting folders hide pre-seal. Staff and archive holders
+        # stage the agenda inside; ordinary members wait for the seal.
+        if user.is_staff or user.has_perm('calendar_app.archive_meetings'):
+            pass
+        else:
+            return False
 
     team_id, group_ids, user_ids = _nearest_acl(obj)
 
@@ -200,6 +250,24 @@ class Category(models.Model):
                   'holding one non-image should not silently stop being an '
                   'album.',
     )
+    # ─── Meeting archive (sealed per-meeting folders) ──────────
+    # An archive folder is an ordinary Category: preview, download logging,
+    # ACL and search all keep working. The flags below only control the
+    # lifecycle — created hidden with the meeting, sealed when it ends.
+    is_archive = models.BooleanField(
+        default=False,
+        help_text='Sealed meeting archive: ordinary members open it only '
+                  'once sealed. Staff and archive holders open it any time.',
+    )
+    archived_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text='When the meeting ended and this folder was sealed.',
+    )
+    retain_until = models.DateField(
+        null=True, blank=True,
+        help_text='Keep files until this date (12-month retention). Review, '
+                  'never auto-delete.',
+    )
     cover_file = models.ForeignKey(
         'StoredFile', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='covered_categories',
@@ -247,6 +315,28 @@ class Category(models.Model):
         for child in self.children.all():
             count += child.total_file_count()  # Recursive call
         return count
+
+    # ─── Meeting archive lifecycle ───────────────────────────
+
+    @property
+    def is_sealed(self):
+        """A sealed folder keeps its files for the retention period."""
+        return bool(self.is_archive and self.archived_at)
+
+    def seal(self, retain_months=12):
+        """Seal the folder at meeting end and stamp the retention date."""
+        from datetime import timedelta
+
+        if self.is_sealed:
+            return False
+        self.is_archive = True
+        self.archived_at = timezone.now()
+        self.retain_until = (
+            self.archived_at + timedelta(days=30 * retain_months)
+        ).date()
+        self.save(update_fields=['is_archive', 'archived_at',
+                                 'retain_until'])
+        return True
 
 
 # ─── StoredFile (local or external) ─────────────────────────

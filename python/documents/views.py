@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import UploadedFile
+from django.db import models
 from django.http import FileResponse, Http404, HttpResponseForbidden, JsonResponse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -36,7 +37,7 @@ from accounts.serializers import CAPABILITY_PERMISSIONS
 from . import health
 from .models import (
     Category, StoredFile, SharedLink, Comment, Rating, DownloadLog, UploadLog,
-    default_category_team,
+    _in_sealed_archive, default_category_team,
 )
 from .serializers import (
     CategoryTreeSerializer, StoredFileSerializer, SharedLinkSerializer,
@@ -215,8 +216,15 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 
         Subcategories cascade. Files are detached rather than deleted —
         they move to the root Files area (``category = NULL``).
+
+        Sealed meeting archives refuse: the retention record must survive.
         """
         category = self.get_object()  # ACL-checked, 404 if not visible
+        if _in_sealed_archive(category):
+            return Response(
+                {'error': 'This meeting archive is sealed and cannot be deleted.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         category.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -305,7 +313,9 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
         """Return all files — ACL filtering happens in get_object / list.
 
         ``?category=root`` (or ``uncategorised``) returns files that are not
-        attached to any resource category.
+        attached to any resource category. ``?q=`` searches titles and
+        descriptions, including sealed archives the caller may open — past
+        meeting packs stay searchable for the retention period.
         """
         qs = StoredFile.objects.select_related('category').all()
         cat_slug = self.request.query_params.get('category')
@@ -313,6 +323,13 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(category__isnull=True)
         elif cat_slug:
             qs = qs.filter(category__slug=cat_slug)
+        query = (self.request.query_params.get('q') or '').strip()
+        if query:
+            qs = qs.filter(
+                models.Q(title__icontains=query) |
+                models.Q(description__icontains=query) |
+                models.Q(slug__icontains=query),
+            )
         return qs
 
     def list(self, request):
@@ -337,8 +354,17 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
     # ─── Remove (admin & staff) ──────────────────────────────
 
     def destroy(self, request, pk=None):
-        """Delete a file, its media payload and cascading logs."""
+        """Delete a file, its media payload and cascading logs.
+
+        Files inside a sealed meeting archive refuse: the retention record
+        must survive until the retention date is reviewed.
+        """
         file_obj = self.get_object()  # ACL-checked, 404 if not visible
+        if _in_sealed_archive(file_obj):
+            return Response(
+                {'error': 'This file is in a sealed meeting archive and cannot be deleted.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         if file_obj.local_file:
             file_obj.local_file.delete(save=False)
         file_obj.delete()
@@ -373,6 +399,13 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             )
         if any(not f.can_view(request.user) for f in files):
             raise Http404()
+
+        sealed = [f for f in files if _in_sealed_archive(f)]
+        if sealed:
+            return Response(
+                {'error': 'One or more files are in a sealed meeting archive and cannot be deleted.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         for file_obj in files:
             if file_obj.local_file:
@@ -553,6 +586,12 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'errors': errors},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        if category is not None and _in_sealed_archive(category):
+            return Response(
+                {'error': 'This meeting archive is sealed and accepts no new files.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         # SlugField caps at 50 chars — SQLite ignored it, Postgres enforces it.
         slug_base = slugify(
             request.data.get('slug') or file_obj.name.rsplit('.', 1)[0],
@@ -622,6 +661,11 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
 
         self.get_object()  # ACL / 404
         obj = self.get_object()
+        if _in_sealed_archive(obj):
+            return Response(
+                {'error': 'This file is in a sealed meeting archive and cannot be replaced.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         meta = self._mime_and_size(file_obj)
         obj.local_file = file_obj
         obj.mime_type = meta['mime_type']

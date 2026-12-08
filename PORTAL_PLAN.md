@@ -54,7 +54,7 @@ https://www.emalahleni.gov.za  (Apache 2.4, :443)
 | **Client Sharing** | Time-limited, password-protected share links |
 | **Social** | Comments, ratings (1–5 stars), activity feeds |
 | **Profiles** | Self-service username, email, SA cell number, avatar, bio, password change |
-| **Calendar** | Meetings month view with highlighted meeting days, My/All filter, day drill-down, links to collections/documents |
+| **Calendar** | Meetings month view with highlighted meeting days, My/All filter, day drill-down, links to resources/files |
 | **Complaints** | Ward-scoped complaint list from the CMS gateway, status/priority chips, **collapsible reply thread** (chat view) |
 | **Service Requests** | Councillor-created municipal service requests, directorate/department routing, attachments, status timeline, and chat thread |
 | **Access control** | Superadmin-granted capabilities, employee numbers, forced first-login password change |
@@ -274,9 +274,9 @@ All 8 phases + dashboard UI complete. Full stack running and verified.
 | Capabilities | Superadmin grants `view_teams` / `share_files`; per-category sharing policy (`is_shareable`) blocks confidential folders | ✅ Complete |
 | User profiles | Self-service username, email, SA cell number, bio, avatar upload, password change | ✅ Complete |
 | Employee numbers | Unique `S`-prefixed (7 chars), editable only by superadmin/assigned editors; new users get default password + forced first-login change | ✅ Complete |
-| Calendar | Meetings month view + sticky upcoming sidebar; `/dashboard/calendar` and standalone `/calendar`; My/All filter; clickable dates → day view; meeting times link to related collection/document/meeting; staff CRUD | ✅ Complete |
+| Calendar | Meetings month view + sticky upcoming sidebar; `/dashboard/calendar` and standalone `/calendar`; My/All filter; clickable dates → day view; meeting times link to related resource/file/meeting; staff CRUD | ✅ Complete |
 | Tests | 87 backend tests at MVP; accounts suite alone is now 57 (uniqueness, auth config, forced password change) | ✅ Complete |
-| Dashboard UI | Sidebar, header, asset/collection pages | ✅ Complete |
+| Dashboard UI | Sidebar, header, resource/file pages | ✅ Complete |
 | Resource rename | "Collection"/"Documents" → **Resource**; "Asset" → **File**; subcategories → **Subfolders**; consistent across UI + admin | ✅ Complete |
 | Recursive file counts | `Category.total_file_count` — parent folders now report files held in their subfolders instead of `0` | ✅ Complete |
 | Mobile-first navigation | Off-canvas drawer for phones and tablet portrait, hamburger in header, overlay + close button, auto-close on nav click; inline sidebar only for landscape tablets/desktop | ✅ Complete |
@@ -982,7 +982,7 @@ archive_category = models.ForeignKey(
 ```
 
 **Do not reuse `Meeting.category`.** That field already means "related
-collection" and is rendered by `meetingHref()` as the "Open X" link. Overloading
+resource" and is rendered by `meetingHref()` as the "Open X" link. Overloading
 it would make one link mean two different things over time.
 
 Slug rule: `mtg-<meeting_id>-<title-slug>`. `Category.slug` is globally unique,
@@ -990,15 +990,16 @@ so embedding the id prevents collisions between same-titled meetings.
 
 ### 7.3 Lifecycle
 
-| Trigger | Trade-off |
-|---|---|
-| **On meeting creation** — folder exists immediately | staff can add the agenda *before* the meeting; no scheduler needed |
-| Lazy on first view | zero infrastructure, but implicit and unpredictable |
-| Scheduled daily scan | deterministic and auditable, but needs cron/pm2 scheduling |
+Documents stay in the meeting's normal committee folder (COUNCIL, MAYORAL,
+MPAC, …) while the meeting is upcoming. Their pack moves into the per-meeting
+archive folder **24 hours after** `COALESCE(ends_at, starts_at)`, and that
+folder is sealed in the same step. This keeps agendas and annexures visible
+where members expect them before the meeting, and locked afterwards.
 
-**Recommended:** create eagerly at meeting creation, then *seal* once the
-meeting ends. "Past" must use `COALESCE(ends_at, starts_at) < now()` because
-`ends_at` is nullable — `starts_at < now()` would seal meetings in progress.
+**Trigger:** lazy on calendar list/detail requests, plus the idempotent
+`archive_meeting()` helper. "Due" uses `COALESCE(ends_at, starts_at) + 24h`
+because `ends_at` is nullable — `starts_at` alone would archive a meeting in
+progress.
 
 ### 7.4 Permanence guards
 
@@ -1047,7 +1048,7 @@ trigger is chosen later.
 
 | Phase | Scope |
 |---|---|
-| **v1** | `archive_category` + `is_archive`, folder on meeting creation, archive link on past meetings, deletion guards, ACL copy |
+| **v1** | `archive_category` + `is_archive`, archive after the 24-hour staging window, archive link on past meetings, deletion guards, ACL copy |
 | **v2** | Year-bucket auto-creation, backfill command, Archive browsing page |
 | **v3** | Sealed read-only enforcement, deletion audit log |
 | **v4** | S3 + versioning/object-lock for genuine immutability |

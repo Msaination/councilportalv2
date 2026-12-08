@@ -1,7 +1,15 @@
 """Council meetings shown in the portal calendar."""
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+
+# A meeting's documents stay in their normal committee folder until the day
+# after the meeting, then move into the sealed archive.
+ARCHIVE_DELAY = timedelta(hours=24)
 
 
 class Meeting(models.Model):
@@ -42,7 +50,38 @@ class Meeting(models.Model):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL,
         related_name='created_meetings',
     )
+    # Sealed per-meeting resource folder. Created when the meeting's pack is
+    # archived (24 hours after it ends), not when the meeting is created.
+    # Deleting a meeting keeps the archive — the record must survive.
+    archive_category = models.ForeignKey(
+        'documents.Category', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='archived_meetings',
+        help_text='Sealed folder holding this meeting\'s agenda, minutes '
+                  'and annexures. Created when the meeting is archived.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def ends_or_starts_at(self):
+        return self.ends_at or self.starts_at
+
+    @property
+    def is_past(self):
+        """True once the meeting's time ends (or starts, when no end is set)."""
+        end = self.ends_or_starts_at
+        return end is not None and end < timezone.now()
+
+    @property
+    def archive_due_at(self):
+        """When the meeting's documents move into the archive."""
+        end = self.ends_or_starts_at
+        return end + ARCHIVE_DELAY if end else None
+
+    @property
+    def is_archive_due(self):
+        """True once the 24-hour post-meeting staging period has elapsed."""
+        due_at = self.archive_due_at
+        return due_at is not None and due_at <= timezone.now()
 
     class Meta:
         ordering = ['starts_at']

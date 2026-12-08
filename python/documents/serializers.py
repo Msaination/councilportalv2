@@ -73,6 +73,7 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         model = Category
         fields = ('id', 'title', 'slug', 'is_published', 'ordering',
                   'is_gallery', 'cover_url', 'cover_file_id',
+                  'is_archive', 'archived_at', 'retain_until',
                   'children', 'file_count', 'total_file_count', 'can_view')
 
     def _user(self):

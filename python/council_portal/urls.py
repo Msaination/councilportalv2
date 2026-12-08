@@ -17,7 +17,13 @@ Including another URLconf
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.contrib.admin.views.decorators import staff_member_required
 from django.urls import include, path
+from drf_spectacular.views import (
+    SpectacularAPIView,
+    SpectacularRedocView,
+    SpectacularSwaggerView,
+)
 
 admin.site.site_header = 'ECoP Admin'
 admin.site.site_title = 'ECoP Admin'
@@ -30,6 +36,26 @@ urlpatterns = [
     path('api/', include('calendar_app.urls')),
     path('api/', include('complaints.urls')),
     path('api/', include('service_requests.urls')),
+    # Staff-only API docs; keep internal endpoints out of public reach.
+    path(
+        'api/schema/',
+        staff_member_required(SpectacularAPIView.as_view()),
+        name='api-schema',
+    ),
+    path(
+        'api/docs/',
+        staff_member_required(
+            SpectacularSwaggerView.as_view(url_name='api-schema')
+        ),
+        name='api-docs',
+    ),
+    path(
+        'api/redoc/',
+        staff_member_required(
+            SpectacularRedocView.as_view(url_name='api-schema')
+        ),
+        name='api-redoc',
+    ),
 ]
 
 # Serve media files in development
