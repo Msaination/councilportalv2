@@ -9,6 +9,7 @@ trust client-side permission checks.
 import mimetypes
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models
@@ -35,6 +36,8 @@ from accounts.permissions import (
     CanViewDocumentHealth, CanViewPlatformStats, PasswordChangeRequired,
 )
 from accounts.serializers import CAPABILITY_PERMISSIONS
+
+User = get_user_model()
 
 from . import health
 from .models import (
@@ -894,6 +897,90 @@ class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
                 .values('id', 'title', 'download_count')
             ),
         })
+
+    @action(detail=False, methods=['get'], url_path='user-activity')
+    def user_activity(self, request):
+        """Per-user history: last login, download and upload totals, and a
+        merged timeline of recent activity.
+
+        ``?user=<id>`` narrows everything to one user (full timeline, latest
+        first); without it the response lists every user who has ever logged
+        in or produced a log, plus a platform-wide recent timeline.
+        """
+        users = User.objects.select_related('profile').filter(is_active=True)
+
+        user_param = request.query_params.get('user')
+        if user_param:
+            users = users.filter(pk=user_param)
+
+        download_totals = dict(
+            DownloadLog.objects.values_list('user').annotate(n=models.Count('id'))
+            .values_list('user', 'n'))
+        upload_totals = dict(
+            UploadLog.objects.values_list('user').annotate(n=models.Count('id'))
+            .values_list('user', 'n'))
+
+        rows = []
+        for user in users.order_by('username'):
+            profile = getattr(user, 'profile', None)
+            rows.append({
+                'id': user.id,
+                'username': user.username,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'is_superuser': user.is_superuser,
+                'representation': profile.representation if profile else '',
+                'ward': profile.ward if profile else None,
+                'date_joined': user.date_joined,
+                'last_login': user.last_login,
+                'download_count': download_totals.get(user.id, 0),
+                'upload_count': upload_totals.get(user.id, 0),
+            })
+
+        limit = self._activity_limit(request)
+        timeline = self._activity_timeline(users if user_param else None, limit)
+        return Response({'users': rows, 'timeline': timeline})
+
+    @staticmethod
+    def _activity_limit(request):
+        try:
+            return min(max(int(request.query_params.get('limit', 100)), 1), 500)
+        except (TypeError, ValueError):
+            return 100
+
+    @staticmethod
+    def _activity_timeline(users, limit):
+        """Merge download and upload logs into one newest-first feed."""
+        download_qs = DownloadLog.objects.select_related('file')
+        upload_qs = UploadLog.objects.select_related('file')
+        if users is not None:
+            download_qs = download_qs.filter(user__in=users)
+            upload_qs = upload_qs.filter(user__in=users)
+
+        events = [
+            {
+                'id': f'd-{log.id}',
+                'type': 'download',
+                'user_id': log.user_id,
+                'username': log.user.username if log.user else 'Anonymous',
+                'file': str(log.file),
+                'at': log.downloaded_at,
+            }
+            for log in download_qs.order_by('-downloaded_at')[:limit]
+        ]
+        events += [
+            {
+                'id': f'u-{log.id}',
+                'type': 'upload',
+                'user_id': log.user_id,
+                'username': log.user.username if log.user else 'Unknown',
+                'file': str(log.file),
+                'at': log.uploaded_at,
+            }
+            for log in upload_qs.order_by('-uploaded_at')[:limit]
+        ]
+        events.sort(key=lambda event: event['at'], reverse=True)
+        return events[:limit]
 
     @action(detail=False, methods=['get'], url_path='document-health')
     def document_health(self, request):

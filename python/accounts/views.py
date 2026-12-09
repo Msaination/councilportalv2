@@ -2,7 +2,7 @@
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from rest_framework import mixins, permissions, status, viewsets
+from rest_framework import filters, mixins, permissions, status, viewsets
 from rest_framework.decorators import (
     action, api_view, parser_classes, permission_classes,
 )
@@ -154,10 +154,17 @@ class UserAccessViewSet(mixins.ListModelMixin,
                         mixins.UpdateModelMixin,
                         viewsets.GenericViewSet):
     """Superadmin manages users/capabilities; editors manage employee numbers."""
+    filter_backends = [filters.SearchFilter]
     serializer_class = UserAccessSerializer
     permission_classes = [CanViewUserAccess, PasswordChangeRequired]
     queryset = User.objects.order_by('username')
+    pagination_class = None  # the access page manages every user in one list
     http_method_names = ['get', 'post', 'patch', 'put', 'head', 'options']
+    # Columns the access page can search by (all scalar, so no joins).
+    search_fields = (
+        'username', 'first_name', 'last_name', 'email',
+        'profile__employee_number', 'profile__cell_number',
+    )
 
     def get_permissions(self):
         """Listing/editing employee data uses edit_employee_numbers; creating

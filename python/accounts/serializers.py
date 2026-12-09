@@ -180,6 +180,9 @@ class UserAccessSerializer(serializers.ModelSerializer):
         source='profile.ward', required=False, allow_null=True,
         min_value=1, max_value=999,
     )
+    representation = serializers.CharField(
+        source='profile.representation', read_only=True,
+    )
     must_change_password = serializers.BooleanField(
         source='profile.must_change_password', read_only=True,
     )
@@ -221,7 +224,8 @@ class UserAccessSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'username', 'first_name', 'last_name',
             'email', 'employee_number', 'cell_number', 'ward',
-            'must_change_password', 'is_superuser', 'capabilities',
+            'representation', 'must_change_password', 'is_superuser',
+            'capabilities',
             'view_teams', 'manage_teams', 'share_files',
             'comment_on_files', 'rate_files', 'edit_employee_numbers',
             'manage_access', 'manage_content', 'view_meetings',

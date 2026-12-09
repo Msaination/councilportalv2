@@ -77,8 +77,9 @@ class FeatureRegistryTests(APITestCase):
 
         self.client.force_authenticate(self.admin)
         access = self.client.get('/api/access/users/')
+        self.assertIsInstance(access.data, list)
         wardless = next(
-            row for row in access.data['results']
+            row for row in access.data
             if row['id'] == self.user.id
         )
         self.assertFalse(wardless['capabilities']['view_complaints'])
