@@ -7,7 +7,10 @@ permission or deleting any data.
 
 from rest_framework import permissions
 
-from .features import capability_module_enabled, feature_enabled
+from .features import (
+    WARD_REQUIRED_CAPABILITIES, capability_module_enabled,
+    capability_scope_allows, feature_enabled, user_has_assigned_ward,
+)
 
 # ─── Capability names ───────────────────────────────────────
 
@@ -33,7 +36,7 @@ ESCALATE_COMPLAINTS = 'complaints.escalate_complaints'
 USE_SERVICE_REQUESTS = 'service_requests.use_service_requests'
 
 # Ordinary-member access: features a councillor gets on account creation.
-# The superadmin may revoke any of these from /dashboard/access.
+# Ward-bound capabilities are granted only after a ward is assigned.
 DEFAULT_MEMBER_CAPABILITIES = (
     COMMENT_ON_FILES,
     RATE_FILES,
@@ -50,6 +53,9 @@ def grant_default_capabilities(user):
 
     permissions = []
     for capability in DEFAULT_MEMBER_CAPABILITIES:
+        if (capability in WARD_REQUIRED_CAPABILITIES and
+                not user_has_assigned_ward(user)):
+            continue
         app_label, codename = capability.split('.')
         permissions.append(Permission.objects.get(
             content_type__app_label=app_label, codename=codename,
@@ -71,6 +77,8 @@ class HasCapability(permissions.BasePermission):
     def has_permission(self, request, view):
         user = request.user
         if not user or not user.is_authenticated:
+            return False
+        if not capability_scope_allows(user, self.capability):
             return False
         # A module switch is an environment-level kill switch: it blocks
         # superusers too, so an operator can take a feature fully offline.

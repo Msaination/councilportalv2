@@ -40,14 +40,99 @@ class FeatureRegistryTests(APITestCase):
 
         self.assertEqual(response.status_code, 201)
         created = User.objects.get(username='newcouncillor')
-        for codename in (
-            'comment', 'rate', 'view_meetings', 'view_complaints',
-            'escalate_complaints', 'use_service_requests',
-        ):
+        for codename in ('comment', 'rate', 'view_meetings'):
             self.assertTrue(
                 created.has_perm(self._permission_label(codename)),
                 codename,
             )
+        for codename in (
+            'view_complaints', 'escalate_complaints', 'use_service_requests',
+        ):
+            self.assertFalse(
+                created.has_perm(self._permission_label(codename)),
+                codename,
+            )
+
+    def test_wardless_user_cannot_use_ward_capabilities_even_if_granted(self):
+        for codename in (
+            'view_complaints', 'escalate_complaints', 'use_service_requests',
+        ):
+            grant(self.user, codename)
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+
+        me = self.client.get('/api/auth/me/')
+        self.assertFalse(me.data['features']['complaints'])
+        self.assertFalse(me.data['features']['service_requests'])
+        self.assertFalse(me.data['capabilities']['view_complaints'])
+        self.assertFalse(me.data['capabilities']['escalate_complaints'])
+        self.assertFalse(me.data['capabilities']['use_service_requests'])
+        self.assertEqual(self.client.get('/api/complaints/').status_code, 403)
+        self.assertEqual(
+            self.client.post('/api/complaints/1/escalate/').status_code, 403,
+        )
+        self.assertEqual(
+            self.client.get('/api/service-requests/').status_code, 403,
+        )
+
+        self.client.force_authenticate(self.admin)
+        access = self.client.get('/api/access/users/')
+        wardless = next(
+            row for row in access.data['results']
+            if row['id'] == self.user.id
+        )
+        self.assertFalse(wardless['capabilities']['view_complaints'])
+        self.assertFalse(wardless['capabilities']['escalate_complaints'])
+        self.assertFalse(wardless['capabilities']['use_service_requests'])
+
+    def test_wardless_superuser_cannot_use_ward_capabilities(self):
+        self.client.force_authenticate(self.admin)
+
+        self.assertEqual(self.client.get('/api/complaints/').status_code, 403)
+        self.assertEqual(
+            self.client.post('/api/complaints/1/escalate/').status_code, 403,
+        )
+        self.assertEqual(
+            self.client.get('/api/service-requests/').status_code, 403,
+        )
+
+    def test_access_manager_must_assign_ward_before_granting_capabilities(self):
+        self.client.force_authenticate(self.admin)
+        url = f'/api/access/users/{self.user.id}/'
+
+        denied = self.client.patch(
+            url, {'view_complaints': True}, format='json',
+        )
+        self.assertEqual(denied.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertIsNone(self.user.profile.ward)
+        self.assertFalse(self.user.has_perm('complaints.view_complaints'))
+
+        allowed = self.client.patch(url, {
+            'ward': 22,
+            'view_complaints': True,
+            'escalate_complaints': True,
+            'use_service_requests': True,
+        }, format='json')
+        self.assertEqual(allowed.status_code, 200)
+        self.user = User.objects.get(pk=self.user.pk)
+        self.assertEqual(self.user.profile.ward, 22)
+        for field in (
+            'view_complaints', 'escalate_complaints', 'use_service_requests',
+        ):
+            self.assertTrue(allowed.data['capabilities'][field], field)
+
+        cleared = self.client.patch(url, {'ward': None}, format='json')
+        self.assertEqual(cleared.status_code, 200)
+        self.assertIsNone(cleared.data['ward'])
+        self.user = User.objects.get(pk=self.user.pk)
+        for field, capability in (
+            ('view_complaints', 'complaints.view_complaints'),
+            ('escalate_complaints', 'complaints.escalate_complaints'),
+            ('use_service_requests', 'service_requests.use_service_requests'),
+        ):
+            self.assertFalse(cleared.data['capabilities'][field], field)
+            self.assertFalse(self.user.has_perm(capability), capability)
 
     @staticmethod
     def _permission_label(codename):

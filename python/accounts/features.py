@@ -110,6 +110,28 @@ FEATURES = {
     ),
 }
 
+WARD_REQUIRED_CAPABILITIES = frozenset({
+    'complaints.view_complaints',
+    'complaints.escalate_complaints',
+    'service_requests.use_service_requests',
+})
+
+WARD_REQUIRED_FEATURES = frozenset({'complaints', 'service_requests'})
+
+
+def user_has_assigned_ward(user):
+    """Whether an authenticated account has a ward assigned to its profile."""
+    profile = getattr(user, 'profile', None)
+    return profile is not None and profile.ward is not None
+
+
+def capability_scope_allows(user, capability):
+    """Whether a user has the ward scope required by a capability."""
+    return (
+        capability not in WARD_REQUIRED_CAPABILITIES or
+        user_has_assigned_ward(user)
+    )
+
 
 def feature_enabled(key: str) -> bool:
     """True when the module is switched on for this deployment."""
@@ -130,6 +152,8 @@ def user_has_feature(user, key: str) -> bool:
 
     feature = FEATURES.get(key)
     if feature is None or not feature_enabled(key):
+        return False
+    if key in WARD_REQUIRED_FEATURES and not user_has_assigned_ward(user):
         return False
 
     if feature.core or user.is_superuser:
