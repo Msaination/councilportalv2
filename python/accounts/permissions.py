@@ -7,10 +7,9 @@ permission or deleting any data.
 
 from rest_framework import permissions
 
-from .capabilities import user_has_capability
 from .features import (
     WARD_REQUIRED_CAPABILITIES, capability_module_enabled,
-    capability_scope_allows, feature_enabled, user_has_assigned_ward,
+    feature_enabled, user_can_use_capability, user_has_assigned_ward,
 )
 
 # ─── Capability names ───────────────────────────────────────
@@ -79,13 +78,11 @@ class HasCapability(permissions.BasePermission):
         user = request.user
         if not user or not user.is_authenticated:
             return False
-        if not capability_scope_allows(user, self.capability):
-            return False
         # A module switch is an environment-level kill switch: it blocks
         # superusers too, so an operator can take a feature fully offline.
         if not self.capability or not capability_module_enabled(self.capability):
             return False
-        return user_has_capability(user, self.capability)
+        return user_can_use_capability(user, self.capability)
 
 
 class CanViewTeams(HasCapability):

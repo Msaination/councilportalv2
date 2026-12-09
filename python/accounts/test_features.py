@@ -64,9 +64,6 @@ class FeatureRegistryTests(APITestCase):
         me = self.client.get('/api/auth/me/')
         self.assertFalse(me.data['features']['complaints'])
         self.assertFalse(me.data['features']['service_requests'])
-        self.assertFalse(me.data['capabilities']['view_complaints'])
-        self.assertFalse(me.data['capabilities']['escalate_complaints'])
-        self.assertFalse(me.data['capabilities']['use_service_requests'])
         self.assertEqual(self.client.get('/api/complaints/').status_code, 403)
         self.assertEqual(
             self.client.post('/api/complaints/1/escalate/').status_code, 403,
@@ -74,6 +71,9 @@ class FeatureRegistryTests(APITestCase):
         self.assertEqual(
             self.client.get('/api/service-requests/').status_code, 403,
         )
+        self.assertFalse(me.data['capabilities']['view_complaints'])
+        self.assertFalse(me.data['capabilities']['escalate_complaints'])
+        self.assertFalse(me.data['capabilities']['use_service_requests'])
 
         self.client.force_authenticate(self.admin)
         access = self.client.get('/api/access/users/')
@@ -96,43 +96,91 @@ class FeatureRegistryTests(APITestCase):
             self.client.get('/api/service-requests/').status_code, 403,
         )
 
-    def test_access_manager_must_assign_ward_before_granting_capabilities(self):
+    def test_access_manager_can_override_ward_capabilities(self):
         self.client.force_authenticate(self.admin)
         url = f'/api/access/users/{self.user.id}/'
 
-        denied = self.client.patch(
-            url, {'view_complaints': True}, format='json',
-        )
-        self.assertEqual(denied.status_code, 400)
-        self.user.refresh_from_db()
-        self.assertIsNone(self.user.profile.ward)
-        self.assertFalse(self.user.has_perm('complaints.view_complaints'))
-
         allowed = self.client.patch(url, {
-            'ward': 22,
             'view_complaints': True,
             'escalate_complaints': True,
             'use_service_requests': True,
         }, format='json')
         self.assertEqual(allowed.status_code, 200)
         self.user = User.objects.get(pk=self.user.pk)
-        self.assertEqual(self.user.profile.ward, 22)
+        self.assertIsNone(self.user.profile.ward)
         for field in (
             'view_complaints', 'escalate_complaints', 'use_service_requests',
         ):
             self.assertTrue(allowed.data['capabilities'][field], field)
 
+        self.client.force_authenticate(self.user)
+        me = self.client.get('/api/auth/me/')
+        self.assertTrue(me.data['features']['complaints'])
+        self.assertTrue(me.data['features']['service_requests'])
+
+        self.client.force_authenticate(self.admin)
+        denied = self.client.patch(url, {
+            'view_complaints': False,
+            'escalate_complaints': False,
+            'use_service_requests': False,
+        }, format='json')
+        self.assertEqual(denied.status_code, 200)
+        for field in (
+            'view_complaints', 'escalate_complaints', 'use_service_requests',
+        ):
+            self.assertFalse(denied.data['capabilities'][field], field)
+
+        assigned = self.client.patch(url, {
+            'ward': 22,
+            'view_complaints': True,
+            'escalate_complaints': True,
+            'use_service_requests': True,
+        }, format='json')
+        self.assertEqual(assigned.status_code, 200)
+        self.assertEqual(assigned.data['ward'], 22)
+        self.assertTrue(assigned.data['capabilities']['view_complaints'])
+
         cleared = self.client.patch(url, {'ward': None}, format='json')
         self.assertEqual(cleared.status_code, 200)
         self.assertIsNone(cleared.data['ward'])
-        self.user = User.objects.get(pk=self.user.pk)
-        for field, capability in (
-            ('view_complaints', 'complaints.view_complaints'),
-            ('escalate_complaints', 'complaints.escalate_complaints'),
-            ('use_service_requests', 'service_requests.use_service_requests'),
+        for field in (
+            'view_complaints', 'escalate_complaints', 'use_service_requests',
         ):
-            self.assertFalse(cleared.data['capabilities'][field], field)
-            self.assertFalse(self.user.has_perm(capability), capability)
+            self.assertTrue(cleared.data['capabilities'][field], field)
+
+    def test_admin_can_override_ward_capabilities_on_superuser_account(self):
+        self.client.force_authenticate(self.admin)
+        url = f'/api/access/users/{self.admin.id}/'
+
+        allowed = self.client.patch(url, {
+            'view_complaints': True,
+            'escalate_complaints': True,
+            'use_service_requests': True,
+        }, format='json')
+        self.assertEqual(allowed.status_code, 200)
+        self.assertTrue(allowed.data['capabilities']['view_complaints'])
+
+        me = self.client.get('/api/auth/me/')
+        self.assertTrue(me.data['features']['complaints'])
+        self.assertTrue(me.data['features']['service_requests'])
+
+        denied = self.client.patch(url, {
+            'view_complaints': False,
+            'escalate_complaints': False,
+            'use_service_requests': False,
+        }, format='json')
+        self.assertEqual(denied.status_code, 200)
+        self.assertFalse(denied.data['capabilities']['view_complaints'])
+        me = self.client.get('/api/auth/me/')
+        self.assertFalse(me.data['features']['complaints'])
+        self.assertFalse(me.data['features']['service_requests'])
+        self.assertEqual(self.client.get('/api/complaints/').status_code, 403)
+        self.assertEqual(
+            self.client.post('/api/complaints/1/escalate/').status_code, 403,
+        )
+        self.assertEqual(
+            self.client.get('/api/service-requests/').status_code, 403,
+        )
 
     @staticmethod
     def _permission_label(codename):

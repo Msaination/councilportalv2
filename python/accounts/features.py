@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
-from .capabilities import SUPERUSER_CAPABILITY_PROFILE_FIELDS, user_has_capability
+from .capabilities import user_has_capability
 
 
 @dataclass(frozen=True)
@@ -118,8 +118,6 @@ WARD_REQUIRED_CAPABILITIES = frozenset({
     'service_requests.use_service_requests',
 })
 
-WARD_REQUIRED_FEATURES = frozenset({'complaints', 'service_requests'})
-
 
 def user_has_assigned_ward(user):
     """Whether an authenticated account has a ward assigned to its profile."""
@@ -127,12 +125,20 @@ def user_has_assigned_ward(user):
     return profile is not None and profile.ward is not None
 
 
-def capability_scope_allows(user, capability):
-    """Whether a user has the ward scope required by a capability."""
-    return (
-        capability not in WARD_REQUIRED_CAPABILITIES or
-        user_has_assigned_ward(user)
-    )
+def user_can_use_capability(user, capability: str) -> bool:
+    """Resolve a capability, including explicit admin overrides."""
+    if not user or not user.is_authenticated:
+        return False
+
+    if capability in WARD_REQUIRED_CAPABILITIES:
+        profile = getattr(user, 'profile', None)
+        overrides = profile.capability_overrides if profile else {}
+        if capability in overrides:
+            return bool(overrides[capability])
+        if not user_has_assigned_ward(user):
+            return False
+
+    return bool(user.is_superuser or user.has_perm(capability))
 
 
 def feature_enabled(key: str) -> bool:
@@ -155,14 +161,13 @@ def user_has_feature(user, key: str) -> bool:
     feature = FEATURES.get(key)
     if feature is None or not feature_enabled(key):
         return False
-    if key in WARD_REQUIRED_FEATURES and not user_has_assigned_ward(user):
-        return False
+    if (feature.capability is not None and
+            feature.capability in WARD_REQUIRED_CAPABILITIES):
+        return user_can_use_capability(user, feature.capability)
 
     if feature.core:
         return True
     if user.is_superuser:
-        if feature.capability in SUPERUSER_CAPABILITY_PROFILE_FIELDS:
-            return user_has_capability(user, feature.capability)
         return True
     if feature.staff_ok and user.is_staff:
         return True

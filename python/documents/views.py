@@ -26,9 +26,8 @@ try:
 except ImportError:  # e.g. Windows without libmagic installed
     HAS_LIBMAGIC = False
 
-from accounts.capabilities import user_has_capability
 from accounts.features import (
-    capability_scope_allows, feature_enabled, feature_map_for,
+    feature_enabled, feature_map_for, user_can_use_capability,
 )
 from accounts.models import UserProfile, get_active_team
 from accounts.permissions import (
@@ -919,10 +918,7 @@ def current_user(request):
     active_team = get_active_team(request.user)
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
     capabilities = {
-        name: (
-            capability_scope_allows(request.user, permission) and
-            user_has_capability(request.user, permission)
-        )
+        name: user_can_use_capability(request.user, permission)
         for name, permission in CAPABILITY_PERMISSIONS.items()
     }
     # Membership is enough to see the committee you belong to; managing it is

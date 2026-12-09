@@ -202,6 +202,11 @@ class UserProfile(models.Model):
     bio = models.TextField(max_length=500, blank=True)
     avatar = models.ImageField(upload_to='avatars/', blank=True)
     must_change_password = models.BooleanField(default=False)
+    capability_overrides = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Explicit overrides for ward-dependent portal capabilities.',
+    )
     # Ward councillor's ward — the join key to the Complaint Management
     # System (PORTAL_PLAN.md §6.7): complaints are keyed by ward in
     # Supabase; the portal owns this assignment like employee_number.
@@ -209,12 +214,6 @@ class UserProfile(models.Model):
         null=True, blank=True,
         help_text='Municipal ward number this user represents (if any).',
     )
-    # These three portal entitlements are explicitly switchable even for
-    # Django superusers; other superuser privileges remain unaffected.
-    can_view_complaints = models.BooleanField(default=True)
-    can_escalate_complaints = models.BooleanField(default=True)
-    can_use_service_requests = models.BooleanField(default=True)
-
     # ── Councillor identity (source: MP312 government gazette) ────────────
     # These describe *who the person is*, never what they may access.
     # Deliberately plain columns — NOT Django groups, which are content

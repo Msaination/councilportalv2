@@ -7,15 +7,12 @@ from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
-from .capabilities import (
-    SUPERUSER_CAPABILITY_PROFILE_FIELDS, user_has_capability,
-)
 from .models import (
     Team, Membership, UserProfile, CELL_NUMBER_VALIDATOR,
     EMPLOYEE_NUMBER_VALIDATOR,
 )
 from .features import (
-    WARD_REQUIRED_CAPABILITIES, capability_scope_allows,
+    WARD_REQUIRED_CAPABILITIES, user_can_use_capability,
     user_has_assigned_ward,
 )
 
@@ -236,10 +233,7 @@ class UserAccessSerializer(serializers.ModelSerializer):
 
     def get_capabilities(self, obj):
         return {
-            name: (
-                capability_scope_allows(obj, permission) and
-                user_has_capability(obj, permission)
-            )
+            name: user_can_use_capability(obj, permission)
             for name, permission in CAPABILITY_PERMISSIONS.items()
         }
 
@@ -281,18 +275,6 @@ class UserAccessSerializer(serializers.ModelSerializer):
         request = self.context['request']
         profile_data = validated_data.pop('profile', {})
         profile = instance.profile
-        requested_ward = profile_data.get('ward', profile.ward)
-        invalid_ward_grants = [
-            name for name, permission in CAPABILITY_PERMISSIONS.items()
-            if permission in WARD_REQUIRED_CAPABILITIES
-            and validated_data.get(name) is True
-            and requested_ward is None
-        ]
-        if invalid_ward_grants:
-            raise serializers.ValidationError({
-                name: 'Assign a ward before granting this capability.'
-                for name in invalid_ward_grants
-            })
 
         # Employee details are restricted to assigned editors; ward assignment
         # also belongs to access managers because it scopes ward-based access.
@@ -333,30 +315,33 @@ class UserAccessSerializer(serializers.ModelSerializer):
             instance.profile = profile
 
         has_ward = user_has_assigned_ward(instance)
+        overrides = dict(profile.capability_overrides or {})
+        overrides_updated = False
         for name, permission in CAPABILITY_PERMISSIONS.items():
             requires_ward = permission in WARD_REQUIRED_CAPABILITIES
-            if name not in validated_data and (not requires_ward or has_ward):
+            if name in validated_data:
+                allowed = validated_data[name]
+                if requires_ward:
+                    overrides[permission] = allowed
+                    overrides_updated = True
+            elif (requires_ward and not has_ward and
+                    not overrides.get(permission, False)):
+                allowed = False
+            else:
                 continue
-            profile_field = SUPERUSER_CAPABILITY_PROFILE_FIELDS.get(permission)
-            if instance.is_superuser and profile_field:
-                profile = instance.profile
-                allowed = validated_data.get(name, False)
-                setattr(
-                    profile, profile_field,
-                    allowed and (not requires_ward or has_ward),
-                )
-                profile.save(update_fields=[profile_field])
-                continue
+
             app_label, codename = permission.split('.')
             perm = Permission.objects.get(
                 content_type__app_label=app_label, codename=codename,
             )
-            if requires_ward and not has_ward:
-                instance.user_permissions.remove(perm)
-            elif validated_data.get(name):
+            if allowed:
                 instance.user_permissions.add(perm)
             else:
                 instance.user_permissions.remove(perm)
+        if overrides_updated:
+            profile.capability_overrides = overrides
+            profile.save(update_fields=['capability_overrides'])
+            instance.profile = profile
         return instance
 
 
