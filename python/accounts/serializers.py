@@ -7,6 +7,9 @@ from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
+from .capabilities import (
+    SUPERUSER_CAPABILITY_PROFILE_FIELDS, user_has_capability,
+)
 from .models import (
     Team, Membership, UserProfile, CELL_NUMBER_VALIDATOR,
     EMPLOYEE_NUMBER_VALIDATOR,
@@ -229,7 +232,7 @@ class UserAccessSerializer(serializers.ModelSerializer):
 
     def get_capabilities(self, obj):
         return {
-            name: obj.is_superuser or obj.has_perm(permission)
+            name: user_has_capability(obj, permission)
             for name, permission in CAPABILITY_PERMISSIONS.items()
         }
 
@@ -271,17 +274,30 @@ class UserAccessSerializer(serializers.ModelSerializer):
         request = self.context['request']
         profile_data = validated_data.pop('profile', {})
 
-        # Identity assignments share one gate: the access endpoint already
-        # requires edit_employee_numbers/superuser.
-        identity_fields = ('employee_number', 'cell_number', 'ward')
-        if any(f in profile_data for f in identity_fields):
+        # Employee details are restricted to assigned editors; ward assignment
+        # also belongs to access managers because it scopes ward-based access.
+        employee_fields = ('employee_number', 'cell_number')
+        if any(f in profile_data for f in employee_fields):
             can_edit = (request.user.is_superuser or
                         request.user.has_perm('accounts.edit_employee_numbers'))
             if not can_edit:
-                denied = next(f for f in identity_fields if f in profile_data)
+                denied = next(f for f in employee_fields if f in profile_data)
                 raise serializers.ValidationError({
-                    denied: 'You cannot edit employee numbers or wards.',
+                    denied: 'You cannot edit employee numbers.',
                 })
+        if 'ward' in profile_data:
+            can_edit_ward = (
+                request.user.is_superuser or
+                request.user.has_perm('accounts.manage_access') or
+                request.user.has_perm('accounts.edit_employee_numbers')
+            )
+            if not can_edit_ward:
+                raise serializers.ValidationError({
+                    'ward': 'You cannot assign wards.',
+                })
+
+        identity_fields = (*employee_fields, 'ward')
+        if any(f in profile_data for f in identity_fields):
             profile = instance.profile
             updated = []
             for field in identity_fields:
@@ -299,6 +315,12 @@ class UserAccessSerializer(serializers.ModelSerializer):
 
         for name, permission in CAPABILITY_PERMISSIONS.items():
             if name not in validated_data:
+                continue
+            profile_field = SUPERUSER_CAPABILITY_PROFILE_FIELDS.get(permission)
+            if instance.is_superuser and profile_field:
+                profile = instance.profile
+                setattr(profile, profile_field, validated_data[name])
+                profile.save(update_fields=[profile_field])
                 continue
             app_label, codename = permission.split('.')
             perm = Permission.objects.get(

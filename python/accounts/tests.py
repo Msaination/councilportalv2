@@ -9,7 +9,7 @@ import requests as requests_lib
 from django.conf import settings
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APITestCase
 
@@ -20,6 +20,9 @@ from .models import (
     Membership, Team, UserProfile, abbreviate_party, get_active_team,
 )
 from .oidc import CouncilPortalOIDCBackend
+from .permissions import (
+    CanEscalateComplaints, CanUseServiceRequests, CanViewComplaints,
+)
 
 TEST_MEDIA_ROOT = tempfile.mkdtemp()
 
@@ -388,6 +391,56 @@ class CapabilityTests(TeamApiTestCase):
         self.client.force_authenticate(fresh)
         self.assertEqual(self.client.get('/api/teams/').status_code, 200)
 
+    def test_superadmin_can_control_ward_capabilities(self):
+        self.client.force_authenticate(self.admin)
+        capabilities = {
+            'view_complaints': CanViewComplaints,
+            'escalate_complaints': CanEscalateComplaints,
+            'use_service_requests': CanUseServiceRequests,
+        }
+
+        response = self.client.patch(
+            f'/api/access/users/{self.admin.id}/',
+            {name: False for name in capabilities},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        for name, permission_class in capabilities.items():
+            with self.subTest(capability=name):
+                self.assertFalse(response.data['capabilities'][name])
+                request = RequestFactory().get('/')
+                request.user = User.objects.get(pk=self.admin.pk)
+                self.assertFalse(
+                    permission_class().has_permission(request, None),
+                )
+
+        self.client.force_authenticate(User.objects.get(pk=self.admin.pk))
+        current_user = self.client.get('/api/auth/me/')
+        self.assertFalse(current_user.data['capabilities']['view_complaints'])
+        self.assertFalse(
+            current_user.data['capabilities']['escalate_complaints'],
+        )
+        self.assertFalse(
+            current_user.data['capabilities']['use_service_requests'],
+        )
+        self.assertFalse(current_user.data['features']['complaints'])
+        self.assertFalse(current_user.data['features']['service_requests'])
+
+        response = self.client.patch(
+            f'/api/access/users/{self.admin.id}/',
+            {name: True for name in capabilities},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        for name, permission_class in capabilities.items():
+            with self.subTest(capability=name):
+                self.assertTrue(response.data['capabilities'][name])
+                request = RequestFactory().get('/')
+                request.user = User.objects.get(pk=self.admin.pk)
+                self.assertTrue(
+                    permission_class().has_permission(request, None),
+                )
+
     def test_me_reports_capabilities(self):
         self.client.force_authenticate(self.owner)
         response = self.client.get('/api/auth/me/')
@@ -438,6 +491,19 @@ class EmployeeNumberTests(TeamApiTestCase):
 class WardFieldTests(TeamApiTestCase):
     """The ward is the join key to the CMS (PORTAL_PLAN §6.7): assigned by
     admins like employee numbers, never self-service."""
+
+    def test_access_manager_can_assign_ward(self):
+        manager = make_user('accessmanager')
+        grant(manager, 'manage_access')
+        self.client.force_authenticate(manager)
+
+        response = self.client.patch(
+            f'/api/access/users/{self.member.id}/',
+            {'ward': 12}, format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['ward'], 12)
 
     def test_superadmin_sets_ward_via_access_endpoint(self):
         self.client.force_authenticate(self.admin)

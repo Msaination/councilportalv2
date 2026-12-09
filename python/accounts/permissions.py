@@ -7,6 +7,7 @@ permission or deleting any data.
 
 from rest_framework import permissions
 
+from .capabilities import user_has_capability
 from .features import capability_module_enabled, feature_enabled
 
 # ─── Capability names ───────────────────────────────────────
@@ -76,9 +77,7 @@ class HasCapability(permissions.BasePermission):
         # superusers too, so an operator can take a feature fully offline.
         if not self.capability or not capability_module_enabled(self.capability):
             return False
-        if user.is_superuser:
-            return True
-        return user.has_perm(self.capability)
+        return user_has_capability(user, self.capability)
 
 
 class CanViewTeams(HasCapability):

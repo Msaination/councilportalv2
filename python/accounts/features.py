@@ -18,6 +18,8 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from .capabilities import SUPERUSER_CAPABILITY_PROFILE_FIELDS, user_has_capability
+
 
 @dataclass(frozen=True)
 class Feature:
@@ -132,7 +134,11 @@ def user_has_feature(user, key: str) -> bool:
     if feature is None or not feature_enabled(key):
         return False
 
-    if feature.core or user.is_superuser:
+    if feature.core:
+        return True
+    if user.is_superuser:
+        if feature.capability in SUPERUSER_CAPABILITY_PROFILE_FIELDS:
+            return user_has_capability(user, feature.capability)
         return True
     if feature.staff_ok and user.is_staff:
         return True
@@ -143,9 +149,10 @@ def user_has_feature(user, key: str) -> bool:
             return True
 
     if feature.any_of:
-        return any(user.has_perm(permission) for permission in feature.any_of)
+        return any(user_has_capability(user, permission)
+                   for permission in feature.any_of)
     if feature.capability:
-        return user.has_perm(feature.capability)
+        return user_has_capability(user, feature.capability)
 
     # No capability and no role rule: any authenticated user may use it.
     return True

@@ -245,7 +245,9 @@ Rule of thumb: **hierarchy lives in the folder tree and the committee tree, not 
 alongside `capabilities`. The sidebar and route guards read `features`; every
 API endpoint enforces the same capability and module switch server-side.
 New portal-created users receive the ordinary-member capabilities by default;
-the superadmin can revoke any of them.
+the superadmin can revoke any of them. Complaints and service-request
+capabilities can also be explicitly disabled for a Django superuser without
+removing that account's other administrative privileges.
 
 ---
 

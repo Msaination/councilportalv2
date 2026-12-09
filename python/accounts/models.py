@@ -209,6 +209,11 @@ class UserProfile(models.Model):
         null=True, blank=True,
         help_text='Municipal ward number this user represents (if any).',
     )
+    # These three portal entitlements are explicitly switchable even for
+    # Django superusers; other superuser privileges remain unaffected.
+    can_view_complaints = models.BooleanField(default=True)
+    can_escalate_complaints = models.BooleanField(default=True)
+    can_use_service_requests = models.BooleanField(default=True)
 
     # ── Councillor identity (source: MP312 government gazette) ────────────
     # These describe *who the person is*, never what they may access.
