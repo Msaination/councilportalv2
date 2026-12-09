@@ -9,9 +9,8 @@ class MeetingSerializer(serializers.ModelSerializer):
     team_name = serializers.SerializerMethodField()
     category_title = serializers.SerializerMethodField()
     category_slug = serializers.SerializerMethodField()
-    # The Resources folder holding the meeting's documents. Falls back to the
-    # committee's root folder when the meeting has no explicit collection, so
-    # an upcoming Council meeting still offers "Open COUNCIL".
+    # The Resources folder holding the meeting's documents. A shared
+    # attachment folder takes precedence over the committee-root fallback.
     folder_title = serializers.SerializerMethodField()
     folder_slug = serializers.SerializerMethodField()
     # Whether the caller may open that folder. The frontend uses this to
@@ -104,6 +103,17 @@ class MeetingSerializer(serializers.ModelSerializer):
             cache = self._meeting_folders = {}
         if obj.pk not in cache:
             folder = obj.category
+            if folder is None:
+                files = obj.files.select_related('category').order_by('id')
+                category_ids = set(
+                    files.values_list('category_id', flat=True),
+                )
+                if len(category_ids) == 1:
+                    category_id = next(iter(category_ids))
+                    if category_id is not None:
+                        first_file = files.first()
+                        if first_file is not None:
+                            folder = first_file.category
             if folder is None:
                 from .archive import staging_folder
 

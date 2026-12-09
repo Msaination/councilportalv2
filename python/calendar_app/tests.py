@@ -244,6 +244,9 @@ class MeetingApiTests(APITestCase):
         # Deterministic: the oldest attachment is the one the link follows.
         self.assertEqual(response.data['file'], agenda.id)
         self.assertEqual(response.data['file_title'], 'Agenda')
+        self.assertEqual(response.data['folder_slug'], 'pack')
+        self.assertEqual(response.data['folder_title'], 'Pack')
+        self.assertTrue(response.data['can_open_folder'])
 
     # --- Document ACL: a visible meeting never leaks its records ------------
 

@@ -197,8 +197,8 @@ class UserAccessViewSet(mixins.ListModelMixin,
         profile.save(update_fields=[
             'employee_number', 'cell_number', 'must_change_password',
         ])
-        # Ordinary-member features are on by default; the superadmin can
-        # revoke any of them from /dashboard/access.
+        # Ordinary-member features are on by default; ward-bound capabilities
+        # are withheld until a ward is assigned.
         grant_default_capabilities(user)
         user.refresh_from_db()
         # The post_save signal already mirrored this user (with the default

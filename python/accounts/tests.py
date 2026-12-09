@@ -428,7 +428,10 @@ class CapabilityTests(TeamApiTestCase):
 
         response = self.client.patch(
             f'/api/access/users/{self.admin.id}/',
-            {name: True for name in capabilities},
+            {
+                'ward': 12,
+                **{name: True for name in capabilities},
+            },
             format='json',
         )
         self.assertEqual(response.status_code, 200)
