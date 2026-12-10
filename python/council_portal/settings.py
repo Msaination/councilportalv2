@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -304,14 +306,24 @@ CSRF_TRUSTED_ORIGINS = [
 
 # ─── Accounts ───────────────────────────────────────────────
 
-# Password handed to every admin-created user. They are forced to change it on
-# first login (UserProfile.must_change_password), so this is a bootstrap
-# credential, not a long-lived secret. Overridable per environment.
-# Kept simple on purpose: profiled councillors must type it by hand at first
-# login, so it biases towards memorability over complexity.
-DEFAULT_NEW_USER_PASSWORD = os.environ.get(
-    'DEFAULT_NEW_USER_PASSWORD', '@elm2026',
-)
+def _default_new_user_password():
+    """Load the bootstrap password from environment or the local secret file."""
+    password = os.environ.get('DEFAULT_NEW_USER_PASSWORD')
+    if password is None:
+        password_file = BASE_DIR.parent / 'passwords.py'
+        try:
+            password = password_file.read_text(encoding='utf-8').strip()
+        except FileNotFoundError:
+            password = '@elm2026'
+    if not password:
+        raise ImproperlyConfigured(
+            'The default onboarding password is empty.'
+        )
+    return password
+
+
+# New users are forced to replace this bootstrap credential on first login.
+DEFAULT_NEW_USER_PASSWORD = _default_new_user_password()
 
 
 # ─── Feature modules ────────────────────────────────────────

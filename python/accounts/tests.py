@@ -9,6 +9,7 @@ import requests as requests_lib
 from django.conf import settings
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import RequestFactory, TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APITestCase
@@ -565,6 +566,10 @@ class ForcedPasswordChangeTests(TeamApiTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data['employee_number'], 'S000999')
         self.assertTrue(response.data['must_change_password'])
+        self.assertEqual(
+            response.data['default_password'],
+            settings.DEFAULT_NEW_USER_PASSWORD,
+        )
 
         new_user = User.objects.get(username='newuser')
         self.assertTrue(new_user.check_password(settings.DEFAULT_NEW_USER_PASSWORD))
@@ -581,6 +586,30 @@ class ForcedPasswordChangeTests(TeamApiTestCase):
         fresh = User.objects.get(pk=new_user.pk)
         self.client.force_authenticate(fresh)
         self.assertEqual(self.client.get('/api/files/').status_code, 200)
+
+    def test_reset_pending_user_passwords_only_updates_pending_accounts(self):
+        pending = self.member
+        pending.set_password('old-onboarding-password')
+        pending.save(update_fields=['password'])
+        pending.profile.must_change_password = True
+        pending.profile.save(update_fields=['must_change_password'])
+
+        unchanged = self.owner
+        unchanged.set_password('existing-password')
+        unchanged.save(update_fields=['password'])
+
+        output = io.StringIO()
+        call_command('reset_pending_user_passwords', stdout=output)
+
+        pending.refresh_from_db()
+        pending.profile.refresh_from_db()
+        unchanged.refresh_from_db()
+        self.assertTrue(
+            pending.check_password(settings.DEFAULT_NEW_USER_PASSWORD),
+        )
+        self.assertTrue(pending.profile.must_change_password)
+        self.assertTrue(unchanged.check_password('existing-password'))
+        self.assertNotIn(settings.DEFAULT_NEW_USER_PASSWORD, output.getvalue())
 
 
 class OidcUserMappingTests(APITestCase):

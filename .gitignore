@@ -48,6 +48,7 @@ out/
 .env.development
 .env.production
 .env.staging
+/passwords.py
 
 # OS
 .DS_Store

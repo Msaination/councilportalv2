@@ -23,10 +23,7 @@ from .serializers import (
 
 User = get_user_model()
 
-# Read from settings so each environment can override the bootstrap password.
-DEFAULT_NEW_USER_PASSWORD = getattr(
-    settings, 'DEFAULT_NEW_USER_PASSWORD', '@elm2026',
-)
+DEFAULT_NEW_USER_PASSWORD = settings.DEFAULT_NEW_USER_PASSWORD
 
 
 class TeamViewSet(viewsets.ModelViewSet):
@@ -211,12 +208,11 @@ class UserAccessViewSet(mixins.ListModelMixin,
         # The post_save signal already mirrored this user (with the default
         # password's hash) to Authentik, so Council SSO works immediately.
 
-        return Response(
-            UserAccessSerializer(
-                user, context=self.get_serializer_context(),
-            ).data,
-            status=status.HTTP_201_CREATED,
-        )
+        response_data = UserAccessSerializer(
+            user, context=self.get_serializer_context(),
+        ).data
+        response_data['default_password'] = DEFAULT_NEW_USER_PASSWORD
+        return Response(response_data, status=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
         if (not self._can_manage_access(request.user) and
