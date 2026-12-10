@@ -25,7 +25,7 @@ User = get_user_model()
 
 # Read from settings so each environment can override the bootstrap password.
 DEFAULT_NEW_USER_PASSWORD = getattr(
-    settings, 'DEFAULT_NEW_USER_PASSWORD', '#ECOP26-31',
+    settings, 'DEFAULT_NEW_USER_PASSWORD', '@elm2026',
 )
 
 
@@ -286,7 +286,7 @@ def my_profile(request):
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def change_password(request):
-    """Change the requesting user's password (requires current password)."""
+    """Change the requesting user's password."""
     serializer = ChangePasswordSerializer(
         data=request.data, context={'request': request},
     )

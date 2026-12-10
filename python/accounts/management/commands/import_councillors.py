@@ -43,7 +43,7 @@ from accounts.models import UserProfile
 User = get_user_model()
 
 # Keep in sync with settings.DEFAULT_NEW_USER_PASSWORD.
-FALLBACK_PASSWORD = '#ECOP26-31'
+FALLBACK_PASSWORD = '@elm2026'
 
 REQUIRED_COLUMNS = {
     'full_name', 'surname', 'first_names', 'party',

@@ -424,12 +424,15 @@ class ProfileSerializer(serializers.ModelSerializer):
         source='profile.employee_number', read_only=True,
     )
     ward = serializers.IntegerField(source='profile.ward', read_only=True)
+    must_change_password = serializers.BooleanField(
+        source='profile.must_change_password', read_only=True,
+    )
     email = serializers.EmailField()
 
     class Meta:
         model = User
         fields = ('id', 'username', 'email', 'employee_number', 'ward',
-                  'cell_number', 'bio', 'avatar')
+                  'cell_number', 'bio', 'avatar', 'must_change_password')
         extra_kwargs = {
             'username': {'min_length': 3, 'max_length': 150},
         }
@@ -494,23 +497,50 @@ class ProfileSerializer(serializers.ModelSerializer):
         return instance
 
 
+ONBOARDING_MIN_PASSWORD_LENGTH = 8
+
+
 class ChangePasswordSerializer(serializers.Serializer):
-    """Self-service password change — requires the current password."""
-    current_password = serializers.CharField(write_only=True)
+    """Self-service password change.
+
+    Users still in onboarding (forced change after account creation) only
+    supply the new password, and it is held to a minimum length rather than
+    the full policy, so the first login stays short. Once onboarded, the
+    current password is required to prove it is the account holder at the
+    keyboard.
+    """
+    current_password = serializers.CharField(
+        write_only=True, required=False, allow_blank=True,
+    )
     new_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
-    def validate_current_password(self, value):
-        if not self.context['request'].user.check_password(value):
-            raise serializers.ValidationError('Current password is incorrect.')
-        return value
-
-    def validate_new_password(self, value):
-        validate_password(value, self.context['request'].user)
-        return value
-
     def validate(self, attrs):
-        if attrs['current_password'] == attrs['new_password']:
+        user = self.context['request'].user
+        must_change = getattr(
+            getattr(user, 'profile', None), 'must_change_password', False)
+        new_password = attrs['new_password']
+        current = attrs.get('current_password') or ''
+        if not must_change:
+            if not current:
+                raise serializers.ValidationError({
+                    'current_password': 'Enter your current password.',
+                })
+            if not user.check_password(current):
+                raise serializers.ValidationError({
+                    'current_password': 'Current password is incorrect.',
+                })
+        if current == new_password or user.check_password(new_password):
             raise serializers.ValidationError({
                 'new_password': 'Choose a password different from the current one.',
             })
+        if must_change:
+            # Onboarding: the person was handed a bootstrap password and just
+            # needs to stop sharing it. Length is the only guard so the first
+            # login is not a puzzle.
+            if len(new_password) < ONBOARDING_MIN_PASSWORD_LENGTH:
+                raise serializers.ValidationError({
+                    'new_password': f'Use at least {ONBOARDING_MIN_PASSWORD_LENGTH} characters.',
+                })
+            return attrs
+        validate_password(new_password, user)
         return attrs

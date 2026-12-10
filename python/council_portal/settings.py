@@ -307,8 +307,10 @@ CSRF_TRUSTED_ORIGINS = [
 # Password handed to every admin-created user. They are forced to change it on
 # first login (UserProfile.must_change_password), so this is a bootstrap
 # credential, not a long-lived secret. Overridable per environment.
+# Kept simple on purpose: profiled councillors must type it by hand at first
+# login, so it biases towards memorability over complexity.
 DEFAULT_NEW_USER_PASSWORD = os.environ.get(
-    'DEFAULT_NEW_USER_PASSWORD', '#ECOP26-31',
+    'DEFAULT_NEW_USER_PASSWORD', '@elm2026',
 )
 
 

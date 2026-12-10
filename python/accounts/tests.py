@@ -574,7 +574,6 @@ class ForcedPasswordChangeTests(TeamApiTestCase):
         self.assertEqual(self.client.get('/api/profile/').status_code, 200)
 
         change = self.client.post('/api/profile/password/', {
-            'current_password': settings.DEFAULT_NEW_USER_PASSWORD,
             'new_password': 'Zebra#Cloud91',
         }, format='json')
         self.assertEqual(change.status_code, 200)
@@ -635,6 +634,41 @@ class OidcUserMappingTests(APITestCase):
             'employee_number': 'S000998',
         }, format='json')
         self.assertEqual(response.status_code, 403)
+
+
+class OnboardingPasswordPolicyTests(TeamApiTestCase):
+    """First-login passwords only have to be long enough — no current
+    password, no full policy — because the bootstrap password is handed out
+    verbally to councillors."""
+
+    def test_onboarding_accepts_simple_password_without_current(self):
+        """First-login users may pick a short, uncomplicated password: the
+        bootstrap password is hard to hand out, so the bar is length only."""
+        user = make_user('oskar', email='oskar@example.com')
+        user.profile.must_change_password = True
+        user.profile.save(update_fields=['must_change_password'])
+
+        self.client.force_authenticate(user)
+        response = self.client.post('/api/profile/password/', {
+            'new_password': 'council1',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('council1'))
+
+    def test_onboarding_rejects_too_short_password(self):
+        user = make_user('pia', email='pia@example.com')
+        user.profile.must_change_password = True
+        user.profile.save(update_fields=['must_change_password'])
+
+        self.client.force_authenticate(user)
+        response = self.client.post('/api/profile/password/', {
+            'new_password': 'short',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('new_password', response.data)
 
 
 @override_settings(
@@ -1087,17 +1121,29 @@ class ProfileApiTests(APITestCase):
         self.assertTrue(self.user.profile.avatar.name.startswith('avatars/'))
 
     def test_password_change(self):
+        # No current password is asked for: the session already proves identity.
+        unchanged = self.client.post('/api/profile/password/', {
+            'new_password': 'pass12345',
+        }, format='json')
+        self.assertEqual(unchanged.status_code, 400)
+
+        weak = self.client.post('/api/profile/password/', {
+            'new_password': '12345678',
+        }, format='json')
+        self.assertEqual(weak.status_code, 400)
+
+        missing = self.client.post('/api/profile/password/', {
+            'new_password': 'NewPass!234',
+        }, format='json')
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn('current_password', missing.data)
+
         wrong = self.client.post('/api/profile/password/', {
             'current_password': 'wrong',
             'new_password': 'NewPass!234',
         }, format='json')
         self.assertEqual(wrong.status_code, 400)
-
-        weak = self.client.post('/api/profile/password/', {
-            'current_password': 'pass12345',
-            'new_password': '12345678',
-        }, format='json')
-        self.assertEqual(weak.status_code, 400)
+        self.assertIn('current_password', wrong.data)
 
         ok = self.client.post('/api/profile/password/', {
             'current_password': 'pass12345',
