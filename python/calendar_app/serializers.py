@@ -2,6 +2,8 @@
 
 from rest_framework import serializers
 
+from documents.serializers import StoredFileSerializer
+
 from .models import Meeting
 
 
@@ -141,10 +143,12 @@ class MeetingSerializer(serializers.ModelSerializer):
         return self._visible_meeting_folder(obj) is not None
 
     def get_attachments(self, obj):
-        return [
-            {'id': stored.id, 'title': stored.title}
-            for stored in self._visible_files(obj)
-        ]
+        # Full file payloads so the meeting page can render the same file
+        # cards as the Resources folder. Only files the caller may open are
+        # included, so this never widens access.
+        return StoredFileSerializer(
+            self._visible_files(obj), many=True, context=self.context,
+        ).data
 
     def get_file(self, obj):
         visible = self._visible_files(obj)

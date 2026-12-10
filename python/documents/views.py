@@ -46,6 +46,7 @@ from .models import (
 )
 from .serializers import (
     CategoryTreeSerializer, StoredFileSerializer, SharedLinkSerializer,
+    preview_kind,
     CommentSerializer, RatingSerializer,
     DownloadLogSerializer, UploadLogSerializer,
 )
@@ -446,6 +447,24 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             )
             return response
         raise Http404()
+
+    @action(detail=True, methods=['get'], url_path='inline')
+    def inline(self, request, pk=None):
+        """Serve a local image for inline display (posters on meeting pages).
+
+        Read-only and side-effect free: it does not log a download or bump the
+        counter, and it only serves images to callers who may already view the
+        file — everything else 404s rather than falling back to a download.
+        """
+        file_obj = self.get_object()
+        if not file_obj.can_view(request.user) or not file_obj.local_file:
+            raise Http404()
+        if preview_kind(file_obj.local_file.name) != 'image':
+            raise Http404()
+        response = FileResponse(file_obj.local_file.open('rb'))
+        # Private: the browser may cache, shared proxies may not.
+        response['Cache-Control'] = 'private, max-age=600'
+        return response
 
     # ─── Sharing ──────────────────────────────────────────────
 
