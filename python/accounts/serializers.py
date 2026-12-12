@@ -55,15 +55,29 @@ class MembershipSerializer(serializers.ModelSerializer):
     ward = serializers.SerializerMethodField()
     ward_code = serializers.SerializerMethodField()
     cell_number = serializers.SerializerMethodField()
+    email = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
 
     class Meta:
         model = Membership
         fields = ('user_id', 'username', 'last_name', 'initials',
                   'display_name', 'party', 'party_abbreviation', 'capacity',
-                  'ward', 'ward_code', 'cell_number', 'role', 'joined_at')
+                  'ward', 'ward_code', 'cell_number', 'email', 'avatar',
+                  'role', 'joined_at')
 
     def _profile(self, obj):
         return getattr(obj.user, 'profile', None)
+
+    def get_email(self, obj):
+        return obj.user.email or ''
+
+    def get_avatar(self, obj):
+        profile = self._profile(obj)
+        if not profile or not profile.avatar:
+            return None
+        request = self.context.get('request')
+        url = profile.avatar.url
+        return request.build_absolute_uri(url) if request else url
 
     def get_initials(self, obj):
         """First letters of each given name: 'ANTHONIE JOHANNES JACOB' -> AJJ."""
@@ -183,6 +197,7 @@ class UserAccessSerializer(serializers.ModelSerializer):
     representation = serializers.CharField(
         source='profile.representation', read_only=True,
     )
+    avatar = serializers.ImageField(source='profile.avatar', read_only=True)
     must_change_password = serializers.BooleanField(
         source='profile.must_change_password', read_only=True,
     )
@@ -224,7 +239,7 @@ class UserAccessSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'username', 'first_name', 'last_name',
             'email', 'employee_number', 'cell_number', 'ward',
-            'representation', 'must_change_password', 'is_superuser',
+            'representation', 'avatar', 'must_change_password', 'is_superuser',
             'capabilities',
             'view_teams', 'manage_teams', 'share_files',
             'comment_on_files', 'rate_files', 'edit_employee_numbers',
