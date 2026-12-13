@@ -209,8 +209,8 @@ class MeetingApiTests(APITestCase):
         self.assertEqual(response.data['file'], file_obj.id)
         self.assertEqual(response.data['file_title'], 'Agenda PDF')
         self.assertEqual(
-            response.data['attachments'],
-            [{'id': file_obj.id, 'title': 'Agenda PDF'}],
+            [(a['id'], a['title']) for a in response.data['attachments']],
+            [(file_obj.id, 'Agenda PDF')],
         )
 
     def test_meeting_serializes_multiple_documents(self):

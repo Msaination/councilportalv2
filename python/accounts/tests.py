@@ -612,6 +612,33 @@ class ForcedPasswordChangeTests(TeamApiTestCase):
         self.assertNotIn(settings.DEFAULT_NEW_USER_PASSWORD, output.getvalue())
 
 
+class EnsureCouncilMembershipTests(TestCase):
+    def setUp(self):
+        self.council = Team.objects.create(name='COUNCIL', slug='council')
+        self.users = [make_user('councillor1'), make_user('councillor2')]
+
+    def test_every_user_joins_council(self):
+        call_command('ensure_council_membership', stdout=io.StringIO())
+
+        self.assertEqual(
+            set(Membership.objects.filter(team=self.council)
+                .values_list('user_id', flat=True)),
+            {user.pk for user in self.users},
+        )
+
+    def test_existing_role_is_not_downgraded(self):
+        chair = self.users[0]
+        Membership.objects.create(
+            team=self.council, user=chair, role=Membership.Role.OWNER,
+        )
+
+        call_command('ensure_council_membership', stdout=io.StringIO())
+
+        self.assertEqual(Membership.objects.filter(team=self.council).count(), 2)
+        membership = Membership.objects.get(team=self.council, user=chair)
+        self.assertEqual(membership.role, Membership.Role.OWNER)
+
+
 class OidcUserMappingTests(APITestCase):
     def setUp(self):
         self.owner = make_user('owner')

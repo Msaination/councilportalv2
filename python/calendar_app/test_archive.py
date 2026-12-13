@@ -451,8 +451,8 @@ class MeetingAttachmentVisibilityTests(APITestCase):
         self.client.force_authenticate(self.member)
         response = self.client.get(f'/api/meetings/{self.meeting.id}/')
         self.assertEqual(
-            response.data['attachments'],
-            [{'id': self.agenda.id, 'title': 'Staged Agenda'}],
+            [(a['id'], a['title']) for a in response.data['attachments']],
+            [(self.agenda.id, 'Staged Agenda')],
         )
 
     def test_stranger_sees_neither_meeting_nor_agenda(self):
