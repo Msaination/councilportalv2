@@ -85,3 +85,7 @@ ecosystem.config.js
 ecosystem.config.*.js
 .pm2/
 python/start_django.sh
+
+# One-off assets at the repo root (used to build the presentation/login art).
+/Welcome page.pdf
+/login.png
