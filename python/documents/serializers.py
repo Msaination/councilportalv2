@@ -80,14 +80,56 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         return getattr(request, 'user', None) if request else None
 
+    def _acl_cache(self):
+        """One ACL memo per response, shared with the nested tree serializers.
+
+        The cache lives in the serializer context, so it is discarded when
+        the response is rendered — a later request can never see a decision
+        made for an earlier one.
+        """
+        cache = self.context.get('acl_cache')
+        if cache is None:
+            cache = self.context['acl_cache'] = {}
+        return cache
+
+    def _published_children(self, obj):
+        by_parent = self.context.get('children_by_parent')
+        if by_parent is not None:
+            return by_parent.get(obj.pk, [])
+        cache = self._acl_cache()
+        key = ('children', obj.pk)
+        kids = cache.get(key)
+        if kids is None:
+            kids = cache[key] = list(obj.children.filter(is_published=True))
+        return kids
+
+    def _published_files(self, obj):
+        """Files in *obj*, loaded once per response.
+
+        `select_related` because `can_view` walks file → category → parents,
+        which would otherwise cost a query per file.
+        """
+        by_category = self.context.get('files_by_category')
+        if by_category is not None:
+            return by_category.get(obj.pk, [])
+        cache = self._acl_cache()
+        key = ('files', obj.pk)
+        files = cache.get(key)
+        if files is None:
+            files = cache[key] = list(
+                obj.files.filter(is_published=True)
+                .select_related('category', 'category__parent'),
+            )
+        return files
+
     def get_can_view(self, obj):
         user = self._user()
-        return obj.can_view(user) if user else False
+        return obj.can_view(user, self._acl_cache()) if user else False
 
     def get_cover_file_id(self, obj):
         """The chosen cover photo, so the UI can mark it as already set."""
         user = self._user()
-        if not user or not obj.can_view(user):
+        if not user or not obj.can_view(user, self._acl_cache()):
             return None
         return obj.cover_file_id
 
@@ -102,16 +144,20 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         not leak a thumbnail path.
         """
         user = self._user()
-        if not user or not obj.can_view(user):
+        cache = self._acl_cache()
+        if not user or not obj.can_view(user, cache):
             return None
 
         candidate = obj.cover_file
-        if candidate is not None and candidate.can_view(user):
+        if candidate is not None and candidate.can_view(user, cache):
             return self._image_url(candidate)
 
-        first = obj.files.filter(is_published=True,
-                                 mime_type__startswith='image/').first()
-        if first is not None and first.can_view(user):
+        first = next(
+            (f for f in self._published_files(obj)
+             if f.mime_type.startswith('image/')),
+            None,
+        )
+        if first is not None and first.can_view(user, cache):
             return self._image_url(first)
         return None
 
@@ -135,25 +181,26 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
         inside it.
         """
         user = self._user()
-        if user and not obj.can_view(user):
+        if user and not obj.can_view(user, self._acl_cache()):
             return []
-        kids = obj.children.filter(is_published=True)
-        return CategoryTreeSerializer(kids, many=True,
-                                      context=self.context).data
+        return CategoryTreeSerializer(
+            self._published_children(obj), many=True, context=self.context,
+        ).data
 
     def get_file_count(self, obj):
         user = self._user()
         if not user:
             return 0
-        return sum(1 for f in obj.files.filter(is_published=True)
-                   if f.can_view(user))
+        cache = self._acl_cache()
+        return sum(1 for f in self._published_files(obj)
+                   if f.can_view(user, cache))
 
     def _visible_total(self, obj, user):
         """Files the caller may read, across this folder and its open subtree."""
-        if not obj.can_view(user):
+        if not obj.can_view(user, self._acl_cache()):
             return 0
         total = self.get_file_count(obj)
-        for child in obj.children.filter(is_published=True):
+        for child in self._published_children(obj):
             total += self._visible_total(child, user)
         return total
 

@@ -391,6 +391,23 @@ class CategoryApiTests(PortalTestCase):
         detail = self.client.get('/api/categories/restricted/')
         self.assertEqual(detail.status_code, 404)
 
+    def test_locked_category_tree_stays_cheap(self):
+        """The dashboard asks for the whole tree on every load.
+
+        Each folder used to be walked with its own ACL queries (379 on the
+        real dataset); the tree is now preloaded and ACL decisions memoised
+        per response. The cap keeps that from regressing unnoticed.
+        """
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_authenticate(self.bob)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/api/categories/?include_locked=1')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(queries.captured_queries), 15)
+
     def test_detail_404_for_hidden_category(self):
         self.client.force_authenticate(self.bob)
         response = self.client.get('/api/categories/restricted/')

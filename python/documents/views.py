@@ -7,6 +7,7 @@ trust client-side permission checks.
 """
 
 import mimetypes
+from collections import defaultdict
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -131,12 +132,41 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         roots = [c for c in qs if c.is_root]
         if not include_locked:
             roots = [c for c in roots if c.can_view(user)]
+        context = self._tree_context()
         page = self.paginate_queryset(roots)
         if page is not None:
-            serializer = self.get_serializer(page, many=True)
+            serializer = self.get_serializer(page, many=True, context=context)
             return self.get_paginated_response(serializer.data)
-        serializer = self.get_serializer(roots, many=True)
+        serializer = self.get_serializer(roots, many=True, context=context)
         return Response(serializer.data)
+
+    def _tree_context(self):
+        """Serializer context carrying the tree preloaded and indexed.
+
+        The dashboard renders every committee with its file counts, and the
+        serializer needs each folder's children and files to do it. Loading
+        them once here (two queries) instead of per folder keeps the ACL walk
+        off the request's critical path.
+        """
+        categories = list(
+            Category.objects.filter(is_published=True)
+            .select_related('parent'),
+        )
+        files = list(
+            StoredFile.objects.filter(is_published=True)
+            .select_related('category', 'category__parent'),
+        )
+        children_by_parent = defaultdict(list)
+        for category in categories:
+            children_by_parent[category.parent_id].append(category)
+        files_by_category = defaultdict(list)
+        for stored in files:
+            files_by_category[stored.category_id].append(stored)
+        return {
+            **self.get_serializer_context(),
+            'children_by_parent': children_by_parent,
+            'files_by_category': files_by_category,
+        }
 
     def get_object(self):
         """Fetch and ACL-check before returning."""
@@ -148,8 +178,9 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     def retrieve(self, request, slug=None):
         """Detail view: tree fields, breadcrumb trail, ACL-filtered files."""
         category = self.get_object()  # ACL-checked, 404 if not visible
-        data = CategoryTreeSerializer(category,
-                                      context={'request': request}).data
+        data = CategoryTreeSerializer(
+            category, context=self._tree_context(),
+        ).data
         # The trail is sent by the server rather than reassembled from the
         # tree client-side: a folder can be reachable without its parent
         # being reachable (a name-specific allowlist outranks the committee),

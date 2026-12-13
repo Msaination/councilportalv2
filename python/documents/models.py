@@ -79,7 +79,31 @@ def _acl_chain(obj):
         current = _enclosing_node(current)
 
 
-def _nearest_acl(obj):
+def _node_acl(node, cache=None):
+    """The ACL dimensions *node* itself declares, with no inheritance.
+
+    Memoised when a request-scoped ``cache`` dict is supplied: the tree
+    serializer walks the same folders once per file and once per subtree
+    count, and re-reading the allowlists for each of those costs hundreds of
+    queries per page (PORTAL_PLAN §Access Model is unchanged — only the
+    lookups are reused).
+    """
+    key = ('node', node._meta.label_lower, node.pk)
+    if cache is not None:
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+    result = (
+        getattr(node, 'team_id', None),
+        tuple(group.pk for group in node.access_groups.all()),
+        tuple(member.pk for member in node.access_users.all()),
+    )
+    if cache is not None:
+        cache[key] = result
+    return result
+
+
+def _nearest_acl(obj, cache=None):
     """The ACL in force for *obj*, resolved one dimension at a time.
 
     Each of team, allowed groups and allowed users is taken from the nearest
@@ -97,17 +121,40 @@ def _nearest_acl(obj):
     group_ids = None
     user_ids = None
     for node in _acl_chain(obj):
+        node_team, node_groups, node_users = _node_acl(node, cache)
         if team_id is None:
-            team_id = getattr(node, 'team_id', None)
+            team_id = node_team
         if group_ids is None:
-            # `.all()` rather than `values_list()` so a prefetch_related on
-            # the viewset is reused instead of re-querying per node.
-            group_ids = [group.pk for group in node.access_groups.all()] or None
+            group_ids = list(node_groups) or None
         if user_ids is None:
-            user_ids = [member.pk for member in node.access_users.all()] or None
+            user_ids = list(node_users) or None
         if team_id is not None and group_ids and user_ids:
             break
     return team_id, group_ids, user_ids
+
+
+def _user_team_ids(user, cache=None):
+    """Committees *user* belongs to, memoised per request when asked."""
+    if cache is None:
+        return set(user.team_memberships.values_list('team_id', flat=True))
+    key = ('teams', user.pk)
+    ids = cache.get(key)
+    if ids is None:
+        ids = cache[key] = set(
+            user.team_memberships.values_list('team_id', flat=True),
+        )
+    return ids
+
+
+def _user_group_ids(user, cache=None):
+    """Groups *user* holds, memoised per request when asked."""
+    if cache is None:
+        return set(user.groups.values_list('pk', flat=True))
+    key = ('groups', user.pk)
+    ids = cache.get(key)
+    if ids is None:
+        ids = cache[key] = set(user.groups.values_list('pk', flat=True))
+    return ids
 
 
 def _in_sealed_archive(obj):
@@ -143,7 +190,7 @@ def _is_archive_navigation(obj):
     return parent is not None and parent.slug == ARCHIVE_ROOT_SLUG
 
 
-def _can_view(obj, user):
+def _can_view(obj, user, cache=None):
     """Return True if *user* is allowed to view *obj* (Category or StoredFile).
 
     Least privilege: nothing is visible until something grants it. A folder
@@ -157,6 +204,9 @@ def _can_view(obj, user):
     the pre-meeting folder exists so staff can stage the agenda, but members
     open it only once the meeting ends and the folder is sealed. Staff,
     superusers and archive holders always open it.
+
+    ``cache`` is an optional request-scoped dict; passing it reuses the ACL
+    lookups instead of re-querying them for every file in a folder tree.
     """
     if user.is_superuser:
         return True
@@ -175,7 +225,7 @@ def _can_view(obj, user):
         else:
             return False
 
-    team_id, group_ids, user_ids = _nearest_acl(obj)
+    team_id, group_ids, user_ids = _nearest_acl(obj, cache)
 
     # Deny by default: a folder that names nobody grants nobody. Silence is
     # not consent — a newly created folder is closed until an administrator
@@ -190,8 +240,7 @@ def _can_view(obj, user):
         return True
 
     # Committee isolation: one committee's folder is invisible to the rest.
-    if team_id is not None and not user.team_memberships.filter(
-            team_id=team_id).exists():
+    if team_id is not None and team_id not in _user_team_ids(user, cache):
         return False
 
     # Naming anyone at all is a decision to name *everyone* — so once a
@@ -200,7 +249,9 @@ def _can_view(obj, user):
     # committee's other members keep the rest of SECTION 79.
     if not user_ids and not group_ids:
         return True
-    return bool(group_ids) and user.groups.filter(pk__in=group_ids).exists()
+    return bool(group_ids) and bool(
+        _user_group_ids(user, cache).intersection(group_ids),
+    )
 
 
 # ─── Category (recursive tree) ───────────────────────────────
@@ -287,8 +338,8 @@ class Category(models.Model):
     def is_root(self):
         return self.parent is None
 
-    def can_view(self, user):
-        return _can_view(self, user)
+    def can_view(self, user, cache=None):
+        return _can_view(self, user, cache)
 
     def children_for(self, user):
         return [c for c in self.children.filter(is_published=True)
@@ -400,7 +451,7 @@ class StoredFile(models.Model):
     def __str__(self):
         return self.title
 
-    def can_view(self, user):
+    def can_view(self, user, cache=None):
         """Files inherit their category's ACL when they have a category.
 
         Checked twice on purpose: the file may only *add* to the rule its
@@ -408,9 +459,9 @@ class StoredFile(models.Model):
         carry a different team than the folder holding it cannot be used to
         smuggle access into that folder.
         """
-        if not _can_view(self, user):
+        if not _can_view(self, user, cache):
             return False
-        return self.category is None or _can_view(self.category, user)
+        return self.category is None or _can_view(self.category, user, cache)
 
     @classmethod
     def available_slug(cls, base, exclude_pk=None):
