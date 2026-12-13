@@ -14,8 +14,6 @@ import os
 import sys
 from pathlib import Path
 
-from django.core.exceptions import ImproperlyConfigured
-
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -180,7 +178,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Africa/Johannesburg'
 
 USE_I18N = True
 
@@ -306,24 +304,17 @@ CSRF_TRUSTED_ORIGINS = [
 
 # ─── Accounts ───────────────────────────────────────────────
 
-def _default_new_user_password():
-    """Load the bootstrap password from environment or the local secret file."""
-    password = os.environ.get('DEFAULT_NEW_USER_PASSWORD')
-    if password is None:
-        password_file = BASE_DIR.parent / 'passwords.py'
-        try:
-            password = password_file.read_text(encoding='utf-8').strip()
-        except FileNotFoundError:
-            password = '@elm2026'
-    if not password:
-        raise ImproperlyConfigured(
-            'The default onboarding password is empty.'
-        )
-    return password
+# Password handed to every admin-created user. They are forced to change it on
+# first login (UserProfile.must_change_password), so this is a bootstrap
+# credential, not a long-lived secret. Overridable per environment.
+# The value itself lives in accounts/passwords.py (kept simple on purpose:
+# profiled councillors type it by hand at first login, so it biases towards
+# memorability). An environment variable still overrides it per deployment.
+from accounts.passwords import BOOTSTRAP_PASSWORD as _BOOTSTRAP_PASSWORD
 
-
-# New users are forced to replace this bootstrap credential on first login.
-DEFAULT_NEW_USER_PASSWORD = _default_new_user_password()
+DEFAULT_NEW_USER_PASSWORD = os.environ.get(
+    'DEFAULT_NEW_USER_PASSWORD', _BOOTSTRAP_PASSWORD,
+)
 
 
 # ─── Feature modules ────────────────────────────────────────
