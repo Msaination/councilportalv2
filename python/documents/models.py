@@ -203,6 +203,183 @@ def _can_view(obj, user):
     return bool(group_ids) and user.groups.filter(pk__in=group_ids).exists()
 
 
+class ACLResolver:
+    """Answer "may this user view it?" for a whole tree, in a few queries.
+
+    Serialising a category tree asks the same questions thousands of times:
+    every folder, every file, and (for totals) every folder *again* per
+    ancestor. ``_can_view`` answers each one from scratch, walking to the
+    root and querying the M2Ms as it goes.
+
+    This resolver mirrors ``_can_view``'s rules exactly, but loads all
+    folders with their ACLs and the caller's committees/groups once, then
+    answers from memory. Use it for list and tree endpoints; a single-object
+    permission check can stay on ``_can_view``.
+    """
+
+    def __init__(self, user):
+        self.user = user
+        self.is_superuser = bool(user is not None and user.is_superuser)
+        self._categories: dict[int, Category] = {}
+        self._children: dict[int | None, list[Category]] = {}
+        self._group_ids: dict[int, set[int]] = {}
+        self._user_ids: dict[int, set[int]] = {}
+        self._own_file_counts: dict[int, int] | None = None
+        self._first_image: dict[int, StoredFile | None] | None = None
+        self._memberships: set[int] = set()
+        self._user_groups: set[int] = set()
+        self._loaded = False
+
+    def _load(self):
+        if self._loaded:
+            return
+        self._loaded = True
+        if self.user is not None:
+            self._memberships = set(
+                self.user.team_memberships.values_list('team_id', flat=True))
+            self._user_groups = set(
+                self.user.groups.values_list('pk', flat=True))
+
+        categories = list(
+            Category.objects.select_related('parent', 'cover_file')
+            .prefetch_related('access_groups', 'access_users')
+        )
+        self._categories = {category.pk: category for category in categories}
+        self._group_ids = {
+            category.pk: {group.pk for group in category.access_groups.all()}
+            for category in categories
+        }
+        self._user_ids = {
+            category.pk: {member.pk for member in category.access_users.all()}
+            for category in categories
+        }
+        for category in categories:
+            self._children.setdefault(category.parent_id, []).append(category)
+
+    def children_of(self, category):
+        """Published subfolders, read from the one preloaded category list."""
+        self._load()
+        return [child for child in self._children.get(category.pk, [])
+                if child.is_published]
+
+    def _category_chain(self, category):
+        """The folder and its ancestors, nearest first."""
+        seen = set()
+        node = category
+        while node is not None and node.pk not in seen:
+            seen.add(node.pk)
+            yield node
+            node = self._categories.get(node.parent_id)
+
+    def _resolved_acl(self, category):
+        """Mirror of ``_nearest_acl``, answered from memory."""
+        team_id = None
+        group_ids = None
+        user_ids = None
+        for node in self._category_chain(category):
+            team_id = team_id or node.team_id
+            if group_ids is None:
+                group_ids = self._group_ids.get(node.pk) or None
+            if user_ids is None:
+                user_ids = self._user_ids.get(node.pk) or None
+            if team_id is not None and group_ids and user_ids:
+                break
+        return team_id, group_ids, user_ids
+
+    def can_view_category(self, category) -> bool:
+        self._load()
+        if self.is_superuser:
+            return True
+        if not category.is_published:
+            return False
+        if _is_archive_navigation(category):
+            return True
+        if category.is_archive and not category.archived_at and not (
+                self.user.is_staff
+                or self.user.has_perm('calendar_app.archive_meetings')):
+            return False
+        return self._acl_allows(*self._resolved_acl(category))
+
+    def _acl_allows(self, team_id, group_ids, user_ids) -> bool:
+        """The deny-by-default decision shared by folders and files."""
+        if team_id is None and not group_ids and not user_ids:
+            return False
+        if user_ids and self.user.pk in user_ids:
+            return True
+        if team_id is not None and team_id not in self._memberships:
+            return False
+        if not user_ids and not group_ids:
+            return True
+        return bool(group_ids) and bool(group_ids & self._user_groups)
+
+    def can_view_file(self, file_obj) -> bool:
+        self._load()
+        category = self._categories.get(file_obj.category_id)
+        if not self.is_superuser:
+            if not file_obj.is_published:
+                return False
+            # Mirrors StoredFile.can_view: its own rule, then the folder's.
+            acl = self._resolved_acl(category) if category else (None, None, None)
+            if not self._acl_allows(*acl):
+                return False
+        return category is None or self.can_view_category(category)
+
+    def prefetch_file_counts(self):
+        """Counts of published files per folder, in one query."""
+        self._load()
+        counts: dict[int, int] = {}
+        for category_id in StoredFile.objects.filter(
+                is_published=True, category__isnull=False,
+        ).values_list('category_id', flat=True):
+            counts[category_id] = counts.get(category_id, 0) + 1
+        self._own_file_counts = counts
+
+    def visible_file_count(self, category) -> int:
+        """Files the caller may read in this folder and its open subtree."""
+        self._load()
+        if self._own_file_counts is None:
+            self.prefetch_file_counts()
+        if not self.can_view_category(category):
+            return 0
+        total = 0
+        stack = [category]
+        while stack:
+            node = stack.pop()
+            total += self._own_file_counts.get(node.pk, 0)
+            stack.extend(
+                child for child in self._children.get(node.pk, [])
+                if child.is_published and self.can_view_category(child)
+            )
+        return total
+
+    def _prefetch_first_images(self):
+        """The earliest image in each folder, in one query."""
+        self._load()
+        firsts: dict[int, StoredFile] = {}
+        # StoredFile orders by -created, so "first image" means the newest.
+        for image in (StoredFile.objects
+                      .filter(is_published=True,
+                              mime_type__startswith='image/')
+                      .order_by('-created')):
+            firsts.setdefault(image.category_id, image)
+        self._first_image = firsts
+
+    def first_image(self, category):
+        """Cover photo, else the first image: mirrors ``get_cover_url``."""
+        if self._first_image is None:
+            self._prefetch_first_images()
+        # `cover_file` is inherited from the nearest ancestor that sets one.
+        cover = next(
+            (node.cover_file for node in self._category_chain(category)
+             if node.cover_file is not None), None)
+        if cover is not None and self.can_view_file(cover):
+            return cover
+        image = self._first_image.get(category.pk)
+        if image is not None and self.can_view_file(image):
+            return image
+        return None
+
+
 # ─── Category (recursive tree) ───────────────────────────────
 
 class Category(models.Model):

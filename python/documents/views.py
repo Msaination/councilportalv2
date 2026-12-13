@@ -107,8 +107,11 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         ]
 
     def get_queryset(self):
+        # The tree serializer resolves visibility through one ACLResolver per
+        # request, so only the relations it walks are prefetched. Depth is
+        # left to the resolver: `children` here would be one query per level.
         return Category.objects.filter(is_published=True).prefetch_related(
-            'access_groups', 'access_users', 'children',
+            'access_groups', 'access_users',
         )
 
     def list(self, request):
