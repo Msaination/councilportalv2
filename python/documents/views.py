@@ -136,9 +136,23 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         page = self.paginate_queryset(roots)
         if page is not None:
             serializer = self.get_serializer(page, many=True, context=context)
-            return self.get_paginated_response(serializer.data)
+            return self._cacheable(self.get_paginated_response(serializer.data))
         serializer = self.get_serializer(roots, many=True, context=context)
-        return Response(serializer.data)
+        return self._cacheable(Response(serializer.data))
+
+    @staticmethod
+    def _cacheable(response):
+        """Let the browser reuse the tree briefly.
+
+        The answer depends on who is asking (`can_view` and the counts), so
+        it is `private`: shared proxies and Apache must not hand one user's
+        tree to another. Thirty seconds is short enough that a newly granted
+        folder appears on the next navigation, long enough that clicking
+        around the dashboard does not re-walk the ACL every time.
+        """
+        response['Cache-Control'] = 'private, max-age=30'
+        response['Vary'] = 'Authorization'
+        return response
 
     def _tree_context(self):
         """Serializer context carrying the tree preloaded and indexed.
