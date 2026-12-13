@@ -394,6 +394,29 @@ SIMPLE_JWT = {
 
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        # SMTP when a relay is configured, console otherwise so development
+        # never fails to send. Production sets DJANGO_EMAIL_HOST.
+        'BACKEND': (
+            'django.core.mail.backends.smtp.EmailBackend'
+            if os.environ.get('DJANGO_EMAIL_HOST')
+            else 'django.core.mail.backends.console.EmailBackend'
+        ),
+        'HOST': os.environ.get('DJANGO_EMAIL_HOST', ''),
+        'PORT': os.environ.get('DJANGO_EMAIL_PORT', '25'),
+        'USER': os.environ.get('DJANGO_EMAIL_USER', ''),
+        'PASSWORD': os.environ.get('DJANGO_EMAIL_PASSWORD', ''),
+        'USE_TLS': os.environ.get('DJANGO_EMAIL_TLS', '0') == '1',
     },
 }
+
+
+# ─── Production hardening ───────────────────────────────────
+# Apache terminates TLS and forwards X-Forwarded-Proto (SECURE_PROXY_SSL_HEADER
+# above), so cookies marked secure still arrive. Set DJANGO_SECURE_COOKIES=0
+# only for plain-http troubleshooting on the internal address.
+if not DEBUG:
+    SESSION_COOKIE_SECURE = os.environ.get('DJANGO_SECURE_COOKIES', '1') == '1'
+    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+    SECURE_SSL_REDIRECT = os.environ.get('DJANGO_SSL_REDIRECT', '0') == '1'
+    # HSTS stays off here: Apache owns redirects, and an HSTS mistake is hard
+    # to undo while the domain's certificate story is still moving.
