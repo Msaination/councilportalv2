@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (
     TeamViewSet, UserAccessViewSet, auth_config, change_password, my_profile,
+    working_ward_view,
 )
 
 router = DefaultRouter()
@@ -17,4 +18,5 @@ urlpatterns = [
     path('auth/config/', auth_config, name='auth-config'),
     path('profile/', my_profile, name='my-profile'),
     path('profile/password/', change_password, name='change-password'),
+    path('profile/ward/', working_ward_view, name='working-ward'),
 ]

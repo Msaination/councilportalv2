@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from accounts.features import working_ward
 from accounts.models import UserProfile
 from accounts.permissions import CanUseServiceRequests, PasswordChangeRequired
 
@@ -44,25 +45,27 @@ class ServiceRequestViewSet(viewsets.ViewSet):
 
     def list(self, request):
         profile = _profile_for(request)
+        ward = working_ward(request.user)
         if not (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY):
             return Response({'detail': GATEWAY_UNCONFIGURED}, status=503)
-        if profile.ward is None:
+        if ward is None:
             return Response({'ward': None, 'count': 0, 'results': []})
-        rows = fetch_service_requests_for_ward(profile.ward)
+        rows = fetch_service_requests_for_ward(ward)
         if rows is None:
             return Response(
                 {'detail': 'Service request system is unreachable right now.'},
                 status=502,
             )
         return Response({
-            'ward': profile.ward,
+            'ward': ward,
             'count': len(rows),
             'results': rows,
         })
 
     def create(self, request):
         profile = _profile_for(request)
-        if profile.ward is None:
+        ward = working_ward(request.user)
+        if ward is None:
             return Response(
                 {'detail': 'Set your ward before logging a service request.'},
                 status=400,
@@ -86,7 +89,7 @@ class ServiceRequestViewSet(viewsets.ViewSet):
                     else None
                 )
             ),
-            'ward_number': str(profile.ward),
+            'ward_number': str(ward),
             'status': 'submitted',
             'priority': 'normal',
             'created_by_portal_user_id': request.user.id,
@@ -140,7 +143,8 @@ class ServiceRequestViewSet(viewsets.ViewSet):
 
     def retrieve(self, request, pk=None):
         profile = _profile_for(request)
-        thread, error = fetch_service_request_thread(pk, profile.ward)
+        ward = working_ward(request.user)
+        thread, error = fetch_service_request_thread(pk, ward)
         if error == 'not_found':
             return Response(
                 {'detail': 'Service request not found in your ward.'},
@@ -156,7 +160,8 @@ class ServiceRequestViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def messages(self, request, pk=None):
         profile = _profile_for(request)
-        if profile.ward is None:
+        ward = working_ward(request.user)
+        if ward is None:
             return Response(
                 {'detail': 'Set your ward before replying.'},
                 status=400,
@@ -165,7 +170,7 @@ class ServiceRequestViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         message, error = create_service_request_message(
             pk,
-            profile.ward,
+            ward,
             _reporter_name(request.user),
             request.user.id,
             serializer.validated_data['message'],

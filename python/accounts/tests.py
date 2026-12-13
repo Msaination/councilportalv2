@@ -392,6 +392,27 @@ class CapabilityTests(TeamApiTestCase):
         self.client.force_authenticate(fresh)
         self.assertEqual(self.client.get('/api/teams/').status_code, 200)
 
+    def test_access_manager_can_grant_ward_switching(self):
+        """`switch_wards` must be writable through Access Control — a missing
+        serializer field here silently disables the whole ward switcher."""
+        self.client.force_authenticate(self.admin)
+        member = make_user('switcher')
+
+        response = self.client.patch(
+            f'/api/access/users/{member.id}/', {'switch_wards': True},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['capabilities']['switch_wards'])
+        self.assertTrue(User.objects.get(pk=member.pk).has_perm(
+            'accounts.switch_wards'))
+
+        again = self.client.patch(
+            f'/api/access/users/{member.id}/', {'switch_wards': False},
+            format='json',
+        )
+        self.assertFalse(again.data['capabilities']['switch_wards'])
+
     def test_superadmin_can_control_ward_capabilities(self):
         self.client.force_authenticate(self.admin)
         capabilities = {
@@ -1091,6 +1112,7 @@ class ProfileApiTests(APITestCase):
 
     def test_update_identity_and_profile_fields(self):
         response = self.client.patch('/api/profile/', {
+            # Usernames are administrative: a self-service change is ignored.
             'username': 'renameduser',
             'email': 'renamed@example.com',
             'cell_number': '0821234567',
@@ -1099,7 +1121,8 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.user.refresh_from_db()
         self.user.profile.refresh_from_db()
-        self.assertEqual(self.user.username, 'renameduser')
+        self.assertEqual(self.user.username, 'profileuser')
+        self.assertEqual(response.data['username'], 'profileuser')
         self.assertEqual(self.user.email, 'renamed@example.com')
         self.assertEqual(self.user.profile.cell_number, '0821234567')
         self.assertEqual(self.user.profile.bio, 'Municipal official')
@@ -1156,12 +1179,16 @@ class ProfileApiTests(APITestCase):
             2,
         )
 
-    def test_username_must_be_unique(self):
+    def test_self_service_cannot_change_username(self):
         make_user('taken')
         response = self.client.patch(
             '/api/profile/', {'username': 'taken'}, format='json',
         )
-        self.assertEqual(response.status_code, 400)
+        # Read-only on the self-service serializer: the request succeeds but
+        # the username is left untouched.
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, 'profileuser')
 
     def test_avatar_upload(self):
         buffer = io.BytesIO()

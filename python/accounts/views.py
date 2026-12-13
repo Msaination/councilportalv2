@@ -9,7 +9,9 @@ from rest_framework.decorators import (
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from .features import feature_map_for
+from .features import (
+    feature_map_for, user_may_switch_wards, working_ward,
+)
 from .models import Membership, Team, UserProfile
 from .permissions import (
     CanManageAccess, CanManageTeams, CanViewUserAccess, CanViewTeams,
@@ -24,6 +26,9 @@ from .serializers import (
 User = get_user_model()
 
 DEFAULT_NEW_USER_PASSWORD = settings.DEFAULT_NEW_USER_PASSWORD
+
+# Emalahleni Local Municipality wards 1-36 (MP312 councillor roster).
+MUNICIPAL_WARD_COUNT = 36
 
 
 class TeamViewSet(viewsets.ModelViewSet):
@@ -277,6 +282,53 @@ def my_profile(request):
     serializer.is_valid(raise_exception=True)
     serializer.save()  # accounts.signals mirrors identity to Authentik
     return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([permissions.IsAuthenticated])
+def working_ward_view(request):
+    """Read or choose the ward this user works in.
+
+    Only accounts granted accounts.switch_wards may pick — everyone else is
+    pinned to the ward on their profile and gets 403 here. A switcher may
+    choose any ward in the municipality (1-36); the selection is what scopes
+    their CCMS complaints and service requests.
+    """
+    if not user_may_switch_wards(request.user):
+        return Response(
+            {'detail': 'You are not allowed to switch wards.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    profile, _ = UserProfile.objects.get_or_create(user=request.user)
+    if request.method == 'GET':
+        return Response({
+            'ward': profile.ward,
+            'active_ward': working_ward(request.user),
+            'can_switch': True,
+        })
+
+    raw = request.data.get('ward')
+    if raw in (None, '', 0, '0'):
+        profile.active_ward = None
+    else:
+        try:
+            active = int(raw)
+        except (TypeError, ValueError):
+            return Response({'ward': 'Enter a whole ward number.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if not 1 <= active <= MUNICIPAL_WARD_COUNT:
+            return Response(
+                {'ward': f'Ward must be between 1 and {MUNICIPAL_WARD_COUNT}.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        profile.active_ward = active
+    profile.save(update_fields=['active_ward'])
+    return Response({
+        'ward': profile.ward,
+        'active_ward': working_ward(request.user),
+        'can_switch': True,
+    })
 
 
 @api_view(['POST'])

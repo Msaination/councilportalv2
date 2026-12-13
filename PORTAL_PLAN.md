@@ -4,7 +4,7 @@ A cloud-native Digital Asset Management solution: **Create once, reimagine every
 
 **Stack**: React Next.js (Server Actions + Turbopack) · Django REST Framework (JWT) · PostgreSQL · Shadcn UI · Tailwind CSS · Docker
 
-**Last updated:** 4 December 2026
+**Last updated:** 13 December 2026
 
 ---
 
@@ -182,6 +182,11 @@ Rule of thumb: **hierarchy lives in the folder tree and the committee tree, not 
 | Set folder visibility, mark confidential (`is_shareable`) | Superadmin | Django admin → Categories |
 | Assign a document's committee (`team`) | Superadmin | Django admin → Files |
 | Create share links for non-confidential assets | Anyone with `share_files` | Asset detail page |
+| Rename a user (login handle) | Superadmin / access manager | `/dashboard/access` → pencil, or Django admin Users |
+| Set group category (MMC, Manager, …) | Superadmin / access manager | `/dashboard/access` → Group column, or Django admin |
+| Assign a ward | Superadmin / access manager / employee editor | `/dashboard/access` → Edit ward |
+| Grant ward switching | Superadmin / access manager | `/dashboard/access` → "Switch wards: allowed" |
+| Log in as another user | Superadmin only | `/dashboard/access` → Switch |
 
 ### Caveats
 
@@ -240,6 +245,7 @@ Rule of thumb: **hierarchy lives in the folder tree and the committee tree, not 
 | Document health | `documents.view_document_health` | staff / committee owner, or granted |
 | Committee administration | `accounts.manage_teams` | superadmin, or granted |
 | Access administration | `accounts.manage_access`, `accounts.edit_employee_numbers` | superadmin, or granted |
+| Ward switching | `accounts.switch_wards` | only when granted (see §Ward switching) |
 
 `GET /api/auth/me/` returns `features` (module enabled **and** user entitled)
 alongside `capabilities`. The sidebar and route guards read `features`; every
@@ -250,6 +256,154 @@ capabilities can also be explicitly disabled for a Django superuser without
 removing that account's other administrative privileges.
 
 ---
+
+### User administration (December 2026)
+
+Access Control (`/dashboard/access`) is now the single place for the whole user
+lifecycle. Everything below is enforced server-side as well as in the UI.
+
+#### Roster grouping
+
+`UserProfile.group_category` records the administrative role a person holds. It
+is **descriptive only** — it grants no access, unlike Django groups (ACLs) or
+capabilities (features).
+
+| Value | Label |
+|---|---|
+| `mayor` | Mayor |
+| `speaker` | Speaker |
+| `whip` | Chief Whip |
+| `mmc` | MMC |
+| `mpac` | MPAC |
+| `ward_councillor` | Ward Councillor |
+| `pr_councillor` | PR Councillor |
+| `executive_director` | Executive Director |
+| `manager` | Manager |
+| `official` | Official |
+| `technical_support` | Technical Support |
+| `other` | Other |
+
+- The councillor importer sets `ward_councillor` / `pr_councillor`
+  automatically from the MP312 `representation` column
+  (`manage.py import_councillors tmp/MP312.csv --update-existing`).
+- In Access Control it is an inline dropdown per row; in Django admin it is a
+  list column, a list filter, an editable list cell, and a "Roster profile"
+  inline on the User page.
+
+#### Usernames are administrative
+
+A username is the login handle and the key the audit trail and Authentik use, so
+it is changed only by an access manager — from the pencil beside the name in
+Access Control, or in Django admin. `PATCH /api/profile/` ignores `username`
+(it is `read_only` on `ProfileSerializer`); the profile page shows it disabled
+with "Managed by the administrator."
+
+#### Wards: assignment and switching
+
+A ward scopes a user to that ward's CCMS complaints and service requests
+(§6.7). Two separate things:
+
+| Field | Meaning | Set by |
+|---|---|---|
+| `UserProfile.ward` | the councillor's own ward | Access Control → Edit ward (Wards 1–36) |
+| `UserProfile.active_ward` | the ward currently being worked in | the user, if granted `accounts.switch_wards` |
+
+```
+working_ward(user):
+    if user may switch and active_ward is set → active_ward
+    else                                       → ward
+```
+
+Every complaints/service-request query, write and photo path resolves through
+`working_ward()`, so a switched user genuinely reads only that ward's data.
+
+- `GET/POST /api/profile/ward/` — read or choose (`{ "ward": 9 }`, `null` clears).
+  Non-switchers receive **403**; ward must be 1–36.
+- The header shows a **Working ward** selector only for users who may switch;
+  changing it reloads so CCMS and Service Requests refetch.
+- Users without the capability are pinned to their profile ward and are
+  unaffected by any selection.
+
+> Security: `switch_wards` lets a user read *any* ward's complaints. Treat it as
+> a supervisor/oversight capability, not a default for every councillor.
+
+#### Signing in as another user (support tool)
+
+A superadmin may switch into any non-superuser account to reproduce a problem
+they report.
+
+- `POST /api/auth/impersonate/<user_id>/` — superuser only; targeting another
+  superuser is refused (403). Returns the target's JWTs plus the admin's own.
+- The frontend parks the admin session in localStorage (`impersonation_admin`)
+  and shows an amber bar: *"Viewing the portal as X — Return to admin."* The bar
+  needs no password to return, and logout discards it.
+- The ordinary role rules apply throughout: the sidebar, capabilities and
+  folder ACLs all reflect the impersonated user, including the forced
+  password-change page if that user is still onboarding.
+
+> Not yet audited: an impersonation is not recorded anywhere beyond the request
+> log. Add an `ImpersonationLog` (admin, target, timestamp) before using this in
+> production regularly.
+
+## Performance — stress-test findings (13 December 2026)
+
+### Symptom
+
+Production `/dashboard` was slow once more than ~50 users were signed in,
+especially for councillors. Admin (superuser) sessions looked fine.
+
+### Root cause
+
+The dashboard's category-tree call
+`GET /api/categories/?include_locked=1` was measured locally with the real data
+(46 folders, 202 files):
+
+| Caller | Queries before |
+|---|---|
+| Superuser | ~1 per folder (ACL short-circuits) |
+| **Councillor / PR councillor** | **> 9,000** |
+
+Three compounding problems in `documents/serializers.py`:
+
+1. `_visible_total()` recursed the whole subtree **for every node** and called
+   `can_view()` at each step — quadratic per branch.
+2. `_nearest_acl()` / `_acl_chain()` walked to the root per node and queried the
+   group/user M2Ms one row at a time (only `children` was prefetched, one level).
+3. `get_file_count()` loaded every file and ran `can_view()` in Python.
+
+Each hold of a worker for seconds on a 9,000-query request, multiplied by
+concurrent gate users, queued the request backlog and made every page slow.
+
+A second, smaller cost: the dashboard resolved the session **three times** —
+the layout's own `checkJwtAuth()`, then `AuthProvider`, then the dashboard page —
+and the layout **serialised** rendering behind the first network call.
+
+### Fixes
+
+| Change | Result |
+|---|---|
+| New `ACLResolver` (`documents/models.py`): loads folders + ACLs + the caller's committees/groups + file counts + first images **once per request**, answers from memory | — |
+| Serializer uses the resolver and shares it via the request; subtrees memoised (a locked parent used to be serialised twice) | — |
+| Prefetch dropped to `access_groups, access_users`; children come from the resolver, not per level | — |
+| **Category tree queries** | **> 9,000 → 10**, constant for any user/tree size |
+| `DashboardShell` consumes `AuthProvider`'s session; dashboard page reads `user.features` | **3 → 1** `/api/auth/me/` per load |
+| `document-health` failure degrades gracefully | one revoked capability no longer blanks the dashboard |
+
+### Verification
+
+- Serializer output compared **byte-for-byte** against the previous
+  implementation for admin, ward and PR councillors: identical (tree shape,
+  `can_view`, `file_count`, `total_file_count`, `cover_url`).
+- Full `documents` suite: 119/119. (One test caught a real regression — locked
+  folders reported `file_count: 1`; the resolver now returns 0 for a locked
+  node, matching the old per-file `can_view` cascade.)
+
+### Still worth doing
+
+1. Gunicorn/waitress with multiple workers and `CONN_MAX_AGE` (new connections
+   per request are costly under load).
+2. Serve `media/` (avatars, documents) from a CDN or S3 rather than Django.
+3. Load-test with 50+ concurrent councillors to confirm the backlog is gone.
 
 ## Current Status: MVP Core Complete
 
@@ -1104,10 +1258,13 @@ trigger is chosen later.
 
 | Gap | Impact | Notes |
 |---|---|---|
-| Councillor emails absent | No password-reset email possible | Join against an HR roster on `full_name` |
+| Councillor emails absent | No password-reset email possible | Join against an HR roster on `full_name` (only a few have addresses today) |
 | 35 PR councillors have `ward = NULL` | They see **no** complaints | Correct per §6.7 — complaints key on ward |
 | `author_name` in replies | Shows `Staff` / `User`, not a real name | CMS `select` exposes no author |
-| Frontend password constant | Duplicates `settings.DEFAULT_NEW_USER_PASSWORD` | Backend is authoritative; keep in sync |
+| Frontend password constant | Mirrors `BOOTSTRAP_PASSWORD` in `accounts/passwords.py` | Backend is authoritative; keep in sync |
+| Impersonation is unaudited | No record of who viewed the portal as whom | Request log only — add `ImpersonationLog` before routine use |
+| Avatars are git-ignored | `python/media/avatars/` is in `.gitignore`, so photos do not deploy | Run `manage.py import_avatars` on the server, or un-ignore the folder |
+| Group category is descriptive only | Filters/tidies the roster; grants nothing | Access is still capabilities + ACL + ward |
 | Backfill placeholders | Sequential and guessable (`0820000011` = user 11) | Dev/staging only — replace with real numbers |
 | `libray` / `councillors-pack` closed | 17 documents unreachable by councillors | Deny-by-default consequence — needs an audience named (§8.1) |
 | Reassigned branch keeps no trace | No audit of who moved SECTION 79 / Handover to SECTION 80 | Django admin `LogEntry` only; a proper audit log is future work |

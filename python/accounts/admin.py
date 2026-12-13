@@ -10,10 +10,43 @@ from .models import Membership, Team, UserProfile
 admin.site.unregister(User)
 
 
+class ProfileInline(admin.StackedInline):
+    """The roster fields, editable from the User page.
+
+    Only the descriptive grouping and ward live here; the full profile
+    (avatar, bio, gazette columns) stays on User profiles.
+    """
+    model = UserProfile
+    can_delete = False
+    verbose_name = 'Roster profile'
+    verbose_name_plural = 'Roster profile'
+    fk_name = 'user'
+    max_num = 1
+    fields = ('group_category', 'ward', 'active_ward', 'employee_number',
+              'cell_number')
+
+
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    inlines = (ProfileInline,)
     list_display = ('username', 'last_name', 'first_name', 'email',
-                    'is_staff', 'is_active')
+                    'group_category', 'ward', 'is_staff', 'is_active')
+    list_filter = BaseUserAdmin.list_filter + ('profile__group_category',)
+    # The roster fields live on the profile, so read them from the join
+    # rather than one query per row.
+    list_select_related = ('profile',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('profile')
+
+    @admin.display(description='Group', ordering='profile__group_category')
+    def group_category(self, user):
+        return user.profile.get_group_category_display() if hasattr(
+            user, 'profile') else ''
+
+    @admin.display(description='Ward', ordering='profile__ward')
+    def ward(self, user):
+        return user.profile.ward if hasattr(user, 'profile') else None
 
 
 class MembershipInline(admin.TabularInline):
@@ -69,21 +102,31 @@ class MembershipAdmin(admin.ModelAdmin):
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
     verbose_name = 'User profile'
-    list_display = ('user', 'employee_number', 'ward', 'representation',
-                    'political_party', 'cell_number',
+    list_display = ('user', 'group_category', 'representation', 'ward',
+                    'employee_number', 'political_party', 'cell_number',
                     'must_change_password', 'active_team')
-    list_filter = ('must_change_password', 'representation', 'ward',
-                   'political_party')
+    # group_category first: refining the roster grouping is the most common
+    # edit here, and ward/party are the next most useful slices.
+    list_filter = ('group_category', 'representation', 'ward',
+                   'political_party', 'must_change_password')
+    list_editable = ('group_category',)
     search_fields = ('user__username', 'user__email', 'user__first_name',
                      'user__last_name', 'cell_number', 'employee_number',
                      'political_party', 'ward_code')
+    list_select_related = ('user', 'active_team')
     raw_id_fields = ('user', 'active_team')
     fieldsets = (
         ('Committee', {
             'fields': ('user', 'active_team'),
         }),
         ('Identity', {
-            'fields': ('employee_number', 'ward', 'cell_number'),
+            'fields': ('employee_number', 'ward', 'active_ward',
+                       'cell_number'),
+        }),
+        ('Roster grouping', {
+            'fields': ('group_category',),
+            'description': 'Administrative grouping (MMC, Manager, …). '
+                           'Descriptive only — it grants no access.',
         }),
         ('Councillor (gazette)', {
             'fields': ('representation', 'political_party', 'pr_seat',

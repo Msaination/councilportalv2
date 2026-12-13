@@ -17,6 +17,7 @@ from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from accounts.features import working_ward
 from accounts.models import UserProfile, get_active_team
 from accounts.permissions import (
     CanEscalateComplaints, CanViewComplaints, PasswordChangeRequired,
@@ -49,7 +50,7 @@ def _profile_for(request):
     return UserProfile.objects.get(user=request.user)
 
 
-def _image_path(profile, filename):
+def _image_path(ward, filename):
     """Storage key for a complaint photo: ward-scoped and collision-safe.
 
     Uses the upload name's extension only — a user-supplied basename never
@@ -59,7 +60,7 @@ def _image_path(profile, filename):
     suffix = (filename or '').rsplit('.', 1)[-1].lower()[:4]
     if suffix not in ('jpg', 'jpeg', 'png', 'webp'):
         suffix = 'jpg'
-    return f'ward-{profile.ward}/{uuid4().hex}.{suffix}'
+    return f'ward-{ward}/{uuid4().hex}.{suffix}'
 
 
 def reporter_name(user):
@@ -92,6 +93,7 @@ class ComplaintViewSet(viewsets.ViewSet):
     def list(self, request):
         """Complaints belonging to the requesting user's ward."""
         profile = _profile_for(request)
+        ward = working_ward(request.user)
 
         if not (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY):
             return Response(
@@ -99,7 +101,7 @@ class ComplaintViewSet(viewsets.ViewSet):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        if profile.ward is None:
+        if ward is None:
             return Response(
                 {
                     'detail': 'No ward is assigned to your profile yet. '
@@ -111,7 +113,7 @@ class ComplaintViewSet(viewsets.ViewSet):
                 status=status.HTTP_200_OK,
             )
 
-        complaints, total = fetch_complaints_for_ward(profile.ward)
+        complaints, total = fetch_complaints_for_ward(ward)
         if complaints is None:
             return Response(
                 {'detail': 'Complaint system is unreachable right now.'},
@@ -120,7 +122,7 @@ class ComplaintViewSet(viewsets.ViewSet):
 
         active_team = get_active_team(request.user)
         return Response({
-            'ward': profile.ward,
+            'ward': ward,
             # `count` is what came back; `total` is every matching row in the
             # CMS. They differ once a ward exceeds the page limit, and the
             # analytics panel must not present a truncated set as the truth.
@@ -134,7 +136,8 @@ class ComplaintViewSet(viewsets.ViewSet):
     def create(self, request):
         """Log a new complaint against the caller's ward."""
         profile = _profile_for(request)
-        if profile.ward is None:
+        ward = working_ward(request.user)
+        if ward is None:
             return Response(
                 {'detail': 'Set your ward before logging a complaint.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -166,7 +169,7 @@ class ComplaintViewSet(viewsets.ViewSet):
             'title': data['title'],
             'description': data['description'],
             'category': data['category'],
-            'ward_number': str(profile.ward),
+            'ward_number': str(ward),
             'location_address': data['location_address'],
             'caller_name': reporter_name(request.user),
             'priority': data['priority'],
@@ -193,7 +196,7 @@ class ComplaintViewSet(viewsets.ViewSet):
         if photo is not None:
             try:
                 image_url = upload_complaint_image(
-                    _image_path(profile, photo.name),
+                    _image_path(ward, photo.name),
                     photo.content_type or 'image/jpeg',
                     photo.read(),
                 )
@@ -237,7 +240,8 @@ class ComplaintViewSet(viewsets.ViewSet):
     def reply(self, request, pk=None):
         """Send a reply from a logged-in councillor on a ward complaint."""
         profile = _profile_for(request)
-        if profile.ward is None:
+        ward = working_ward(request.user)
+        if ward is None:
             return Response(
                 {'detail': 'Set your ward before replying.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -247,7 +251,7 @@ class ComplaintViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         reply, error = create_complaint_reply(
             pk,
-            profile.ward,
+            ward,
             serializer.validated_data['body'],
             reporter_name(request.user),
         )
@@ -267,7 +271,8 @@ class ComplaintViewSet(viewsets.ViewSet):
         only a hint about what the server will allow.
         """
         profile = _profile_for(request)
-        if profile.ward is None:
+        ward = working_ward(request.user)
+        if ward is None:
             return Response(
                 {'detail': 'Set your ward before escalating a complaint.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -277,7 +282,7 @@ class ComplaintViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
 
         complaint, error = escalate_complaint(
-            pk, profile.ward, serializer.validated_data['reason'],
+            pk, ward, serializer.validated_data['reason'],
         )
         if error:
             return Response({'detail': error['detail']}, status=error['status'])

@@ -20,6 +20,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, serializers, viewsets, permissions, status
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 
 try:
     import magic  # python-magic; requires the native libmagic library
@@ -1034,6 +1035,45 @@ class AdminStatsViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 # ─── Session auth helpers ────────────────────────────────────
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def impersonate_user(request, user_id):
+    """Mint JWTs for another user — a support tool, not a privilege escalation.
+
+    Only a superuser may do this, and the caller cannot target another
+    superuser, so an admin session cannot be silently handed to someone else.
+    The response carries the admin's own refresh token alongside the target's
+    so the frontend can offer a one-click "return to admin" without asking
+    for a password again.
+    """
+    if not request.user.is_superuser:
+        return Response(
+            {'detail': 'Only a superadmin can switch users.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    target = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if target is None:
+        return Response(
+            {'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND,
+        )
+    if target.is_superuser:
+        return Response(
+            {'detail': 'Admins cannot switch into another superadmin.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    target_refresh = RefreshToken.for_user(target)
+    admin_refresh = RefreshToken.for_user(request.user)
+    return Response({
+        'user': {'id': target.pk, 'username': target.username},
+        'access': str(target_refresh.access_token),
+        'refresh': str(target_refresh),
+        'admin_access': str(admin_refresh.access_token),
+        'admin_refresh': str(admin_refresh),
+    })
+
 
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])

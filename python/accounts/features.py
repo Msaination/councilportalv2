@@ -112,11 +112,37 @@ FEATURES = {
     ),
 }
 
+SWITCH_WARDS = 'accounts.switch_wards'
+
 WARD_REQUIRED_CAPABILITIES = frozenset({
     'complaints.view_complaints',
     'complaints.escalate_complaints',
     'service_requests.use_service_requests',
 })
+
+
+def user_may_switch_wards(user) -> bool:
+    """Whether the account may pick which ward it works in."""
+    return bool(
+        user and user.is_authenticated and (
+            user.is_superuser or user.has_perm(SWITCH_WARDS)
+        )
+    )
+
+
+def working_ward(user):
+    """The ward a user's complaint/service calls are scoped to.
+
+    Switchers use their selected ward when one is set; everybody else is
+    pinned to the ward on their profile. Returning None means "no ward",
+    which the callers turn into a 400 rather than an unfiltered query.
+    """
+    profile = getattr(user, 'profile', None)
+    if profile is None:
+        return None
+    if user_may_switch_wards(user) and profile.active_ward is not None:
+        return profile.active_ward
+    return profile.ward
 
 
 def user_has_assigned_ward(user):

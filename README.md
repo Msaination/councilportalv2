@@ -13,6 +13,7 @@ A full-stack council portal and digital asset management (DAM) platform for muni
 - [Environment Variables](#environment-variables)
 - [Docker Deployment](#docker-deployment)
 - [Branching & Deployment](#branching--deployment)
+- [Change Log](./CHANGELOG.md)
 - [License](#license)
 
 ---
@@ -33,6 +34,9 @@ A full-stack council portal and digital asset management (DAM) platform for muni
 ```
 
 ## Features
+
+See [CHANGELOG.md](./CHANGELOG.md) for the latest changes and
+[PORTAL_PLAN.md](./PORTAL_PLAN.md) for the design and access model.
 
 | Category | Features |
 |---|---|

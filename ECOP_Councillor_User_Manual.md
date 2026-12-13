@@ -18,7 +18,15 @@ Step 1 - Open the browser on your phone, tablet or computer. Type in the ECOP we
 
 Step 2 - Tap Sign In. Enter your username and your password, then tap Log In.
 
-Step 3 - First login only: you will be taken straight to your Profile page and asked to change your password. Enter your current password (the default one given to you), then choose a new password, confirm it, and save. You cannot use the rest of the portal until this is done. This protects your account.
+Step 3 - First login only: you will be taken straight to your Profile page and asked to change your password. You do NOT need to type the default password again. Just choose a new password and confirm it, then tap Update password.
+
+As you type, a strength bar and a short checklist appear underneath:
+- At least 8 characters is required.
+- A letter, a number, a symbol, and mixed upper/lower case make the password stronger.
+
+A red × or grey ○ shows what is still missing; green ticks show what is done. You cannot use the rest of the portal until you have saved a new password. This protects your account.
+
+The eye icon next to each password box shows what you have typed, so you can check for typing mistakes on a small phone screen.
 
 Step 4 - If you forget your password, contact the system administrator or the council support office. Do not share your password with anyone.
 
@@ -74,7 +82,7 @@ Step 5 - To read the pack for a meeting, tap the linked document or resource str
 
 CHAPTER 5 - MY COMPLAINTS (YOUR WARD)
 
-Step 1 - Tap My Complaints in the menu. You see only complaints for YOUR ward, pulled live from the municipal complaints system. You cannot see other wards.
+Step 1 - Tap My Complaints in the menu. You see only complaints for YOUR ward, pulled live from the municipal complaints system. You cannot see other wards unless the administrator has given you the "Switch wards" permission (see Chapter 8).
 
 Step 2 - Each complaint card shows the reference number, the department, the issue type, the priority, the area, and how it arrived (channel).
 
@@ -123,13 +131,23 @@ Step 1 - Tap your name or photo at the top right, then Profile.
 
 Step 2 - You can update your photo (avatar), your email address, your cell number (SA format starting with 0), and a short bio.
 
-Step 3 - To change your password, use the password section: enter the current password, then the new one twice, and save.
+Step 3 - To change your password (after the first login), use the password section: type your current password, then the new one twice, and save. A red asterisk (*) marks the fields you must fill in.
 
-Step 4 - Your employee number, party, ward or PR seat are set by the administrator and cannot be changed by you. If any detail is wrong, contact the administrator.
+Step 4 - Your username, employee number, group category (for example Ward Councillor, PR Councillor, MMC or Manager), party, ward or PR seat are set by the administrator and cannot be changed by you. If any detail is wrong, contact the administrator.
 
 Step 5 - If your photo is too large (over 2 MB), choose a smaller picture or take a new one at lower size.
 
-CHAPTER 9 - TEAMS AND COMMITTEES
+Step 6 - Working in another ward (only if the administrator has given you permission). A "Working ward" selector appears in the top bar. Choose a ward there and My Complaints and Service Requests will now show that ward's records. Choose your own ward (or No ward) to go back. Anyone else will not see this selector and always works in the ward assigned to them.
+
+CHAPTER 9 - MEETING NOTICES AND POSTERS
+
+Step 1 - When a meeting has an attached poster or notice (for example a photo, a training poster or an internal communication), it is shown on the meeting card and on the meeting's Details page.
+
+Step 2 - On the Details page the attached files are shown as cards, exactly as they appear in Resources, with the file type, size and a Download button.
+
+Step 3 - Tap any photo to see it full size. If you notice a wrong attachment, tell the administrator; only staff can attach or remove files.
+
+CHAPTER 10 - TEAMS AND COMMITTEES
 
 Step 1 - Tap Team in the menu to see the committees (workspaces) you belong to.
 
@@ -137,7 +155,7 @@ Step 2 - If you belong to more than one committee, switch your active workspace 
 
 Step 3 - Committee owners and administrators can add or remove members. Ordinary members cannot. If someone new joins your committee, ask the administrator or committee owner to add them.
 
-CHAPTER 10 - TROUBLESHOOTING AND RULES
+CHAPTER 11 - TROUBLESHOOTING AND RULES
 
 I cannot log in:
 - Check your username spelling and that your data or WiFi is on.

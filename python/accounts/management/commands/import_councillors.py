@@ -276,9 +276,15 @@ class Command(BaseCommand):
         profile.pr_seat = row.pr_seat
         profile.ward_code = row.ward_code
         profile.capacity = row.capacity
+        # The roster grouping the Access Control table filters by.
+        profile.group_category = (
+            UserProfile.GroupCategory.WARD_COUNCILLOR
+            if row.representation == 'ward'
+            else UserProfile.GroupCategory.PR_COUNCILLOR
+        )
         profile.must_change_password = True
         profile.save(update_fields=[
-            'political_party', 'representation', 'ward',
+            'political_party', 'representation', 'ward', 'group_category',
             'pr_seat', 'ward_code', 'capacity', 'must_change_password',
         ])
 

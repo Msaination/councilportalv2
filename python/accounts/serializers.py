@@ -35,6 +35,7 @@ CAPABILITY_PERMISSIONS = {
     'view_complaints': 'complaints.view_complaints',
     'escalate_complaints': 'complaints.escalate_complaints',
     'use_service_requests': 'service_requests.use_service_requests',
+    'switch_wards': 'accounts.switch_wards',
 }
 
 
@@ -194,6 +195,12 @@ class UserAccessSerializer(serializers.ModelSerializer):
         source='profile.ward', required=False, allow_null=True,
         min_value=1, max_value=999,
     )
+    active_ward = serializers.IntegerField(
+        source='profile.active_ward', read_only=True,
+    )
+    group_category = serializers.CharField(
+        source='profile.group_category', required=False, allow_blank=True,
+    )
     representation = serializers.CharField(
         source='profile.representation', read_only=True,
     )
@@ -233,22 +240,40 @@ class UserAccessSerializer(serializers.ModelSerializer):
     use_service_requests = serializers.BooleanField(
         write_only=True, required=False,
     )
+    switch_wards = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = User
         fields = (
             'id', 'username', 'first_name', 'last_name',
             'email', 'employee_number', 'cell_number', 'ward',
-            'representation', 'avatar', 'must_change_password', 'is_superuser',
+            'active_ward', 'group_category', 'representation', 'avatar',
+            'must_change_password', 'is_superuser',
             'capabilities',
             'view_teams', 'manage_teams', 'share_files',
             'comment_on_files', 'rate_files', 'edit_employee_numbers',
             'manage_access', 'manage_content', 'view_meetings',
             'manage_meetings', 'archive_meetings', 'view_platform_stats',
             'view_document_health', 'view_complaints',
-            'escalate_complaints', 'use_service_requests',
+            'escalate_complaints', 'use_service_requests', 'switch_wards',
         )
-        read_only_fields = ('username', 'is_superuser')
+        # Username is editable here (Access Control) but nowhere else.
+        read_only_fields = ('is_superuser',)
+
+    def validate_username(self, value):
+        value = (value or '').strip()
+        if not value:
+            raise serializers.ValidationError('Username cannot be blank.')
+        if User.objects.filter(username__iexact=value).exclude(
+                pk=self.instance.pk if self.instance else None).exists():
+            raise serializers.ValidationError('This username is already taken.')
+        return value
+
+    def validate_group_category(self, value):
+        allowed = {choice for choice, _label in UserProfile.GroupCategory.choices}
+        if value and value not in allowed:
+            raise serializers.ValidationError('Unknown group category.')
+        return value
 
     def get_capabilities(self, obj):
         return {
@@ -317,7 +342,9 @@ class UserAccessSerializer(serializers.ModelSerializer):
                     'ward': 'You cannot assign wards.',
                 })
 
-        identity_fields = (*employee_fields, 'ward')
+        # The roster grouping is descriptive, not access-bearing, so either
+        # access manager may set it alongside ward and employee details.
+        identity_fields = (*employee_fields, 'ward', 'group_category')
         if any(f in profile_data for f in identity_fields):
             updated = []
             for field in identity_fields:
@@ -327,6 +354,9 @@ class UserAccessSerializer(serializers.ModelSerializer):
                 # Unique fields store absence as NULL, never ''.
                 if field in ('employee_number', 'cell_number'):
                     value = (value or '').strip() or None
+                elif field == 'group_category':
+                    # Stored blank, never NULL: the column is NOT NULL.
+                    value = (value or '').strip()
                 setattr(profile, field, value)
                 updated.append(field)
             if updated:
@@ -439,6 +469,9 @@ class ProfileSerializer(serializers.ModelSerializer):
         source='profile.employee_number', read_only=True,
     )
     ward = serializers.IntegerField(source='profile.ward', read_only=True)
+    group_category = serializers.CharField(
+        source='profile.group_category', read_only=True,
+    )
     must_change_password = serializers.BooleanField(
         source='profile.must_change_password', read_only=True,
     )
@@ -447,9 +480,13 @@ class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ('id', 'username', 'email', 'employee_number', 'ward',
-                  'cell_number', 'bio', 'avatar', 'must_change_password')
+                  'group_category', 'cell_number', 'bio', 'avatar',
+                  'must_change_password')
         extra_kwargs = {
-            'username': {'min_length': 3, 'max_length': 150},
+            # Renaming a login handle is an administrative act: the account,
+            # its audit trail and Authentik all key on the username, so it is
+            # changed from Access Control (UserAccessSerializer), not here.
+            'username': {'read_only': True},
         }
 
     def to_representation(self, instance):
@@ -463,12 +500,6 @@ class ProfileSerializer(serializers.ModelSerializer):
         if data.get('cell_number') is None:
             data['cell_number'] = ''
         return data
-
-    def validate_username(self, value):
-        if User.objects.filter(username__iexact=value).exclude(
-                pk=self.instance.pk).exists():
-            raise serializers.ValidationError('This username is already taken.')
-        return value
 
     def validate_email(self, value):
         value = (value or '').strip()

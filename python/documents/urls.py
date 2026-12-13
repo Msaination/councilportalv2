@@ -11,6 +11,7 @@ from .views import (
     RatingViewSet,
     AdminStatsViewSet,
     current_user,
+    impersonate_user,
     csrf_cookie,
     shared_link_detail,
     shared_link_download,
@@ -38,6 +39,9 @@ urlpatterns = [
     # Session auth (web browser)
     path('auth/login/', include('rest_framework.urls', namespace='rest_framework')),
     path('auth/me/', current_user, name='current-user'),
+    # Superadmin support tool: view the portal as another user.
+    path('auth/impersonate/<int:user_id>/', impersonate_user,
+         name='impersonate-user'),
     path('auth/csrf/', csrf_cookie, name='csrf-cookie'),
     # Public share links (no auth required)
     path('shared/<str:token>/', shared_link_detail,

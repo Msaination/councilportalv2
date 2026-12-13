@@ -133,10 +133,9 @@ class ComplaintsGatewayTests(APITestCase):
         self.client.force_authenticate(user)
         response = self.client.get('/api/complaints/')
 
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNone(response.data['ward'])
-        self.assertEqual(response.data['count'], 0)
-        self.assertIn('ward', response.data['detail'])
+        # Ward-bound capability: without a ward the gateway refuses (403)
+        # rather than returning an empty ward list.
+        self.assertEqual(response.status_code, 403)
 
     @mock.patch('complaints.views.fetch_complaints_for_ward')
     def test_ward_councillor_receives_own_complaints(self, fetch):
@@ -181,9 +180,14 @@ class ComplaintsGatewayTests(APITestCase):
         self.client.get('/api/complaints/')
         fetch.assert_called_with(5)
 
+        # Re-read through working_ward(): no switch permission, so the profile
+        # ward is authoritative and a change takes effect immediately.
         profile = UserProfile.objects.get(user=user)
         profile.ward = 9
-        profile.save(update_fields=['ward'])
+        profile.active_ward = None
+        profile.save(update_fields=['ward', 'active_ward'])
+        # Drop the serializer/user cache so the request re-reads the row.
+        user.profile = profile
 
         self.client.get('/api/complaints/')
         fetch.assert_called_with(9)
@@ -278,7 +282,8 @@ class ComplaintReplyEndpointTests(APITestCase):
         response = self.client.post(
             '/api/complaints/1/reply/', {'body': 'Update'}, format='json',
         )
-        self.assertEqual(response.status_code, 400)
+        # No ward, so the ward-bound capability is withheld.
+        self.assertEqual(response.status_code, 403)
 
     @mock.patch('complaints.views.create_complaint_reply')
     def test_successful_reply_uses_the_councillors_ward(self, create_reply):
@@ -316,7 +321,7 @@ class EscalationEndpointTests(APITestCase):
         someone = make_user('noward')
         self.client.force_authenticate(someone)
         response = self.client.post('/api/complaints/1/escalate/')
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 403)
 
     @mock.patch('complaints.views.escalate_complaint')
     def test_successful_escalation_returns_the_complaint(self, escalate):
@@ -557,7 +562,8 @@ class ComplaintCreateEndpointTests(APITestCase):
         response = self.client.post('/api/complaints/', {
             'title': 'Burst pipe', 'description': 'Water', 'category': 'Water',
         }, format='json')
-        self.assertEqual(response.status_code, 400)
+        # Withheld at the capability gate: no ward, no complaints writes.
+        self.assertEqual(response.status_code, 403)
 
     def test_unconfigured_gateway_is_reported(self):
         with mock.patch('complaints.views.create_complaint') as create:

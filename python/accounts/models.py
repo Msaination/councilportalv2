@@ -182,6 +182,26 @@ class UserProfile(models.Model):
         WARD = 'ward', 'Ward councillor'
         PR = 'pr', 'Proportional representation'
 
+    class GroupCategory(models.TextChoices):
+        """The administrative role a person holds in the council.
+
+        Distinct from Representation (ward vs PR seat) and from Django groups
+        (which carry ACLs): this is the roster grouping used to find people
+        faster — MMCs, managers, the Speaker, and so on.
+        """
+        MAYOR = 'mayor', 'Mayor'
+        SPEAKER = 'speaker', 'Speaker'
+        WHIP = 'whip', 'Chief Whip'
+        MMC = 'mmc', 'MMC'
+        MPAC = 'mpac', 'MPAC'
+        WARD_COUNCILLOR = 'ward_councillor', 'Ward Councillor'
+        PR_COUNCILLOR = 'pr_councillor', 'PR Councillor'
+        EXECUTIVE_DIRECTOR = 'executive_director', 'Executive Director'
+        MANAGER = 'manager', 'Manager'
+        OFFICIAL = 'official', 'Official'
+        TECHNICAL_SUPPORT = 'technical_support', 'Technical Support'
+        OTHER = 'other', 'Other'
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name='profile',
@@ -213,6 +233,18 @@ class UserProfile(models.Model):
     ward = models.PositiveSmallIntegerField(
         null=True, blank=True,
         help_text='Municipal ward number this user represents (if any).',
+    )
+    # The ward the user is currently *working in* for CCMS/service requests.
+    # Only consulted for accounts granted accounts.switch_wards; everyone else
+    # is always confined to `ward`.
+    active_ward = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text='Ward currently selected for complaints and service requests.',
+    )
+    group_category = models.CharField(
+        max_length=20, blank=True,
+        choices=GroupCategory.choices,
+        help_text='Roster grouping, e.g. MMC or Manager.',
     )
     # ── Councillor identity (source: MP312 government gazette) ────────────
     # These describe *who the person is*, never what they may access.
@@ -247,6 +279,7 @@ class UserProfile(models.Model):
         permissions = [
             ('edit_employee_numbers', 'Can edit employee numbers'),
             ('manage_access', 'Can manage user access and capabilities'),
+            ('switch_wards', 'Can choose which ward to work in'),
         ]
         constraints = [
             # A PR seat number is meaningless for a ward councillor. Existing

@@ -34,9 +34,9 @@ class ServiceRequestEndpointTests(APITestCase):
     def test_user_without_ward_gets_empty_list(self):
         someone = make_user('noward', ward=None)
         self.client.force_authenticate(someone)
+        # Ward-bound capability: a user with no ward is refused (403).
         response = self.client.get('/api/service-requests/')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['count'], 0)
+        self.assertEqual(response.status_code, 403)
 
     @mock.patch('service_requests.views.create_status_history')
     @mock.patch('service_requests.views.create_service_request')
