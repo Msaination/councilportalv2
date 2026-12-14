@@ -163,7 +163,7 @@ class Command(BaseCommand):
                     continue
 
                 if existing:
-                    self._apply_profile(existing, row)
+                    self._apply_profile(existing, row, is_new=False)
                     updated += 1
                     self.stdout.write(
                         f'  update {row.full_name}  (user: {existing.username})')
@@ -188,7 +188,7 @@ class Command(BaseCommand):
                 )
                 if group:
                     user.groups.add(group)
-                self._apply_profile(user, row)
+                self._apply_profile(user, row, is_new=True)
                 created += 1
                 self.stdout.write(
                     f'  create {row.full_name}  →  {username}')
@@ -268,7 +268,7 @@ class Command(BaseCommand):
         ).select_related('profile')
         return candidates.first() if first else None
 
-    def _apply_profile(self, user, row: Row):
+    def _apply_profile(self, user, row: Row, *, is_new: bool):
         profile, _ = UserProfile.objects.get_or_create(user=user)
         profile.political_party = row.party
         profile.representation = row.representation
@@ -276,17 +276,31 @@ class Command(BaseCommand):
         profile.pr_seat = row.pr_seat
         profile.ward_code = row.ward_code
         profile.capacity = row.capacity
-        # The roster grouping the Access Control table filters by.
-        profile.group_category = (
+        # The roster grouping the Access Control table filters by: the seat
+        # type comes straight from the gazette's representation column.
+        seat_group = (
             UserProfile.GroupCategory.WARD_COUNCILLOR
             if row.representation == 'ward'
             else UserProfile.GroupCategory.PR_COUNCILLOR
         )
-        profile.must_change_password = True
-        profile.save(update_fields=[
+        # A specific roster role (MMC, whip, ...) outranks the seat type, so a
+        # re-import only rewrites a blank or the other councillor grouping
+        # rather than flattening someone back to "PR councillor".
+        if not profile.group_category or profile.group_category in (
+            UserProfile.GroupCategory.WARD_COUNCILLOR,
+            UserProfile.GroupCategory.PR_COUNCILLOR,
+        ):
+            profile.group_category = seat_group
+        # Only a fresh account is forced through onboarding; refreshing the
+        # roster must not re-lock people who already changed their password.
+        fields = [
             'political_party', 'representation', 'ward', 'group_category',
-            'pr_seat', 'ward_code', 'capacity', 'must_change_password',
-        ])
+            'pr_seat', 'ward_code', 'capacity',
+        ]
+        if is_new:
+            profile.must_change_password = True
+            fields.append('must_change_password')
+        profile.save(update_fields=fields)
 
     def _rename(self, user, row: Row, seen: set[str]) -> int:
         """Give an already-imported user the surname+initials username."""

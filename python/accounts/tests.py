@@ -1,6 +1,7 @@
 """Tests for teams, memberships, and team-scoped asset isolation."""
 
 import io
+import os
 import shutil
 import tempfile
 from unittest import mock
@@ -631,6 +632,68 @@ class ForcedPasswordChangeTests(TeamApiTestCase):
         self.assertTrue(pending.profile.must_change_password)
         self.assertTrue(unchanged.check_password('existing-password'))
         self.assertNotIn(settings.DEFAULT_NEW_USER_PASSWORD, output.getvalue())
+
+
+class ImportCouncillorsSeatGroupTests(TestCase):
+    """The gazette's representation column drives the roster grouping."""
+
+    HEADER = (
+        'full_name,surname,first_names,party,representation,ward_code,'
+        'ward_number,pr_seat,capacity,source_line\n'
+    )
+
+    def _csv(self, representation, ward_number, pr_seat):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, 'MP312.csv')
+        with open(path, 'w', encoding='utf-8', newline='') as handle:
+            handle.write(self.HEADER)
+            handle.write(
+                'Dlamini Thabo,DLAMINI,THABO,ANC,'
+                f'{representation},83102001,{ward_number},{pr_seat},LC,1\n',
+            )
+        return path
+
+    def test_ward_seat_sets_ward_councillor_group(self):
+        call_command(
+            'import_councillors', self._csv('ward', 13, ''), stdout=io.StringIO(),
+        )
+
+        profile = UserProfile.objects.get(user__last_name='Dlamini')
+        self.assertEqual(
+            profile.group_category,
+            UserProfile.GroupCategory.WARD_COUNCILLOR,
+        )
+        self.assertTrue(profile.must_change_password)
+
+    def test_pr_seat_sets_pr_councillor_group(self):
+        call_command(
+            'import_councillors', self._csv('pr', '', 3), stdout=io.StringIO(),
+        )
+
+        profile = UserProfile.objects.get(user__last_name='Dlamini')
+        self.assertEqual(
+            profile.group_category,
+            UserProfile.GroupCategory.PR_COUNCILLOR,
+        )
+
+    def test_reimport_keeps_a_specific_role_and_the_password(self):
+        call_command(
+            'import_councillors', self._csv('pr', '', 3), stdout=io.StringIO(),
+        )
+        profile = UserProfile.objects.get(user__last_name='Dlamini')
+        profile.group_category = UserProfile.GroupCategory.MMC
+        profile.must_change_password = False
+        profile.save(update_fields=['group_category', 'must_change_password'])
+
+        call_command(
+            'import_councillors', self._csv('ward', 13, ''),
+            '--update-existing', stdout=io.StringIO(),
+        )
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.group_category, UserProfile.GroupCategory.MMC)
+        self.assertFalse(profile.must_change_password)
 
 
 class EnsureCouncilMembershipTests(TestCase):
