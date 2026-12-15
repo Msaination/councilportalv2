@@ -320,3 +320,44 @@ class FeatureRegistryTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.user.refresh_from_db()
         self.assertTrue(self.user.has_perm('accounts.manage_access'))
+
+@override_settings(AUTHENTIK_API_URL='')
+class ProportionalCouncillorAccessTests(APITestCase):
+    """A PR seat covers the whole municipality, so it needs no profile ward."""
+
+    def setUp(self):
+        self.pr = make_user('prcouncillor')
+        profile = self.pr.profile
+        profile.group_category = UserProfile.GroupCategory.PR_COUNCILLOR
+        profile.ward = None
+        profile.save(update_fields=['group_category', 'ward'])
+        grant(self.pr, 'use_service_requests')
+        self.pr = User.objects.get(pk=self.pr.pk)
+
+    def test_pr_councillor_without_a_ward_may_use_service_requests(self):
+        self.client.force_authenticate(self.pr)
+
+        me = self.client.get('/api/auth/me/')
+        self.assertTrue(me.data['features']['service_requests'])
+        self.assertTrue(me.data['capabilities']['use_service_requests'])
+        self.assertNotEqual(
+            self.client.get('/api/service-requests/').status_code, 403,
+        )
+
+    def test_pr_councillor_may_pick_the_ward_they_work_in(self):
+        from accounts.features import user_may_switch_wards
+
+        self.assertTrue(user_may_switch_wards(self.pr))
+        self.assertFalse(user_may_switch_wards(make_user('plain')))
+
+    def test_ward_councillor_stays_pinned_to_their_ward(self):
+        ward_member = make_user('wardcouncillor')
+        profile = ward_member.profile
+        profile.group_category = UserProfile.GroupCategory.WARD_COUNCILLOR
+        profile.ward = 9
+        profile.save(update_fields=['group_category', 'ward'])
+
+        from accounts.features import user_may_switch_wards, working_ward
+
+        self.assertFalse(user_may_switch_wards(ward_member))
+        self.assertEqual(working_ward(ward_member), 9)

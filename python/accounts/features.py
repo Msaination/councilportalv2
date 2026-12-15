@@ -121,11 +121,32 @@ WARD_REQUIRED_CAPABILITIES = frozenset({
 })
 
 
+def _is_pr_councillor(user) -> bool:
+    """True for proportional-representation councillors.
+
+    A PR seat is held for the whole municipality rather than one ward, so the
+    ward-scoped modules must not read "no ward on the profile" as "no access".
+    """
+    from .models import UserProfile
+
+    profile = getattr(user, 'profile', None)
+    return bool(
+        profile
+        and profile.group_category == UserProfile.GroupCategory.PR_COUNCILLOR
+    )
+
+
 def user_may_switch_wards(user) -> bool:
-    """Whether the account may pick which ward it works in."""
+    """Whether the account may pick which ward it works in.
+
+    PR councillors have no ward of their own but still work across the
+    municipality, so they choose one instead of being pinned.
+    """
     return bool(
         user and user.is_authenticated and (
-            user.is_superuser or user.has_perm(SWITCH_WARDS)
+            user.is_superuser
+            or user.has_perm(SWITCH_WARDS)
+            or _is_pr_councillor(user)
         )
     )
 
@@ -161,7 +182,7 @@ def user_can_use_capability(user, capability: str) -> bool:
         overrides = profile.capability_overrides if profile else {}
         if capability in overrides:
             return bool(overrides[capability])
-        if not user_has_assigned_ward(user):
+        if not user_has_assigned_ward(user) and not _is_pr_councillor(user):
             return False
 
     return bool(user.is_superuser or user.has_perm(capability))
