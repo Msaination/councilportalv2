@@ -79,19 +79,21 @@ class MeetingApiTests(APITestCase):
     def test_list_requires_authentication(self):
         self.assertEqual(self.client.get('/api/meetings/').status_code, 401)
 
-    def test_visibility_filters_by_team_and_attendee(self):
-        self.client.force_authenticate(self.alice)
-        titles = self.titles(self.client.get('/api/meetings/'))
-        self.assertIn('All-staff briefing', titles)
-        self.assertIn('Team A sync', titles)
-        self.assertIn('Councillors caucus', titles)
-        self.assertNotIn('Bob one-on-one', titles)
+    def test_every_calendar_viewer_sees_all_upcoming_meetings(self):
+        """The diary is public reading; documents stay behind folder ACLs."""
+        expected = {
+            'All-staff briefing', 'Team A sync', 'Bob one-on-one',
+            'Councillors caucus',
+        }
+        for user in (self.alice, self.bob):
+            self.client.force_authenticate(user)
+            titles = set(self.titles(self.client.get('/api/meetings/')))
+            self.assertEqual(titles, expected)
 
-        self.client.force_authenticate(self.bob)
-        titles = self.titles(self.client.get('/api/meetings/'))
-        self.assertIn('Bob one-on-one', titles)
-        self.assertNotIn('Team A sync', titles)
-        self.assertNotIn('Councillors caucus', titles)
+    def test_calendar_still_requires_view_meetings_capability(self):
+        outsider = make_user('outsider')
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.client.get('/api/meetings/').status_code, 403)
 
     def test_scope_mine_excludes_global_meetings(self):
         self.client.force_authenticate(self.alice)

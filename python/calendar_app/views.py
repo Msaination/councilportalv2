@@ -36,16 +36,9 @@ class MeetingViewSet(viewsets.ModelViewSet):
             'attendees', 'groups',
         )
 
-        if not (user.is_staff or user.is_superuser):
-            team_ids = user.team_memberships.values('team_id')
-            qs = qs.filter(
-                Q(team__isnull=True) | Q(team_id__in=team_ids),
-            ).filter(
-                Q(attendees__isnull=True, groups__isnull=True) |
-                Q(attendees=user) |
-                Q(groups__in=user.groups.all()),
-            ).distinct()
-
+        # The calendar is public reading for every portal user: a meeting's
+        # date and title are the diary of the municipality, and its documents
+        # stay behind their own folder ACL. `scope=mine` is the narrow view.
         if self.request.query_params.get('scope') == 'mine':
             team_ids = user.team_memberships.values('team_id')
             qs = qs.filter(

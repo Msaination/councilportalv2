@@ -455,8 +455,10 @@ class MeetingAttachmentVisibilityTests(APITestCase):
             [(self.agenda.id, 'Staged Agenda')],
         )
 
-    def test_stranger_sees_neither_meeting_nor_agenda(self):
+    def test_stranger_sees_the_meeting_but_not_its_agenda(self):
+        """Dates are public reading; the staged agenda stays in the folder."""
         self.client.force_authenticate(self.stranger)
         response = self.client.get(f'/api/meetings/{self.meeting.id}/')
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['attachments'], [])
 
