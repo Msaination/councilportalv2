@@ -4,6 +4,9 @@ from uuid import uuid4
 import requests
 from django.conf import settings
 
+from accounts.features import training_write_blocked
+
+
 logger = logging.getLogger(__name__)
 
 TABLE = 'service_requests'
@@ -130,6 +133,9 @@ def fetch_service_request_thread(request_id, ward):
 
 
 def create_service_request(fields):
+    blocked = training_write_blocked()
+    if blocked:
+        return None, blocked
     config = _supabase_config()
     if config is None:
         return None, 'gateway_unconfigured'
@@ -235,6 +241,9 @@ def create_service_request_message(
     user_id,
     message,
 ):
+    blocked = training_write_blocked()
+    if blocked:
+        return None, blocked
     request_row, error = fetch_service_request(request_id, ward)
     if error:
         return None, error

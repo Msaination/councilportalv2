@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 import requests
 from django.conf import settings
 
+from accounts.features import training_write_blocked
+
 logger = logging.getLogger(__name__)
 
 COMPLAINTS_TABLE = 'complaints'
@@ -247,6 +249,9 @@ def _parse_timestamp(value):
 
 def create_complaint_reply(complaint_id, ward, body, author_name):
     """Create a user-side reply on a complaint that belongs to ``ward``."""
+    blocked = training_write_blocked()
+    if blocked:
+        return None, blocked
     config = _supabase_config()
     if config is None:
         return None, {
@@ -327,6 +332,9 @@ def escalate_complaint(complaint_id, ward, reason=''):
     Returns ``(complaint, error)`` where exactly one is set. ``error`` is a
     dict carrying ``detail`` and an HTTP status code.
     """
+    blocked = training_write_blocked()
+    if blocked:
+        return None, blocked
     config = _supabase_config()
     if config is None:
         return None, {
@@ -383,6 +391,9 @@ def escalate_complaint(complaint_id, ward, reason=''):
 
 def create_complaint(fields):
     """Insert a complaint and return the created row, or ``(None, error)``."""
+    blocked = training_write_blocked()
+    if blocked:
+        return None, blocked
     config = _supabase_config()
     if config is None:
         return None, {

@@ -52,6 +52,21 @@ SECRET_KEY = os.environ.get(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
 
+# ─── Environment identity ───────────────────────────────────
+# Training/staging runs the same code against its own database and media.
+# TRAINING_MODE is a safety rail, not a convenience: writes that leave the
+# portal (the municipal CCMS and service-request systems) are refused while
+# it is on, so practice can never touch a resident's record.
+#
+# The default is `production` on purpose. Forgetting to set ECOP_ENV must not
+# silently disable complaint creation on the live portal — whereas a training
+# host that forgets to set it only loses the write guard (it still cannot
+# reach prod data, which lives in a separate database). Choose the failure
+# mode that cannot damage the live system.
+ENVIRONMENT = os.environ.get('ECOP_ENV', 'production').strip().lower()
+TRAINING_MODE = ENVIRONMENT in {'training', 'staging', 'development'}
+IS_PRODUCTION = not TRAINING_MODE
+
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
 ALLOWED_HOSTS += [
     '127.0.0.1',

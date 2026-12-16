@@ -1305,3 +1305,47 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(self.client.post(
             '/api/profile/password/', {}, format='json').status_code, 401)
 
+
+
+class TrainingModeTests(APITestCase):
+    """A practice deployment must never write to the live municipal systems.
+
+    The guard lives in the gateway clients, so it holds for every caller —
+    views, commands and future features alike.
+    """
+
+    def test_production_allows_gateway_writes(self):
+        from accounts.features import training_write_blocked
+        with self.settings(TRAINING_MODE=False):
+            self.assertIsNone(training_write_blocked())
+
+    def test_training_blocks_every_gateway_write(self):
+        from accounts.features import training_write_blocked
+        from complaints import client as complaints
+        from service_requests import client as requests_client
+
+        with self.settings(TRAINING_MODE=True):
+            blocked = training_write_blocked()
+            self.assertIsNotNone(blocked)
+            self.assertEqual(blocked['status'], 403)
+
+            # Every write path returns the same refusal rather than reaching
+            # Supabase; no network call is mocked because none should happen.
+            for result in (
+                complaints.create_complaint({'title': 'practice'}),
+                complaints.create_complaint_reply(1, 1, 'practice', 'staff'),
+                complaints.escalate_complaint(1, 1),
+                requests_client.create_service_request({'subject': 'practice'}),
+            ):
+                self.assertEqual(result[0], None)
+                self.assertEqual(result[1]['status'], 403)
+
+    def test_me_reports_the_environment(self):
+        user = make_user('envuser')
+        self.client.force_authenticate(user)
+        with self.settings(ENVIRONMENT='staging', TRAINING_MODE=True,
+                           IS_PRODUCTION=False):
+            response = self.client.get('/api/auth/me/')
+        self.assertEqual(response.data['environment'], {
+            'name': 'staging', 'is_production': False, 'training_mode': True,
+        })

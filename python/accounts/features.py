@@ -114,6 +114,23 @@ FEATURES = {
 
 SWITCH_WARDS = 'accounts.switch_wards'
 
+
+def training_write_blocked():
+    """Payload refusing a write that would leave the portal in training.
+
+    Training/staging runs the same code against its own database, but the
+    municipal CCMS and service-request systems are shared infrastructure. The
+    gate lives in the gateway clients so no view, command or future feature
+    can slip a practice record into the live system.
+    """
+    if not getattr(settings, 'TRAINING_MODE', False):
+        return None
+    return {
+        'detail': 'This is a training environment. Changes are disabled here '
+                  'and will not affect the live system.',
+        'status': 403,
+    }
+
 WARD_REQUIRED_CAPABILITIES = frozenset({
     'complaints.view_complaints',
     'complaints.escalate_complaints',

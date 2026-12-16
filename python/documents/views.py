@@ -9,6 +9,7 @@ trust client-side permission checks.
 import mimetypes
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import UploadedFile
@@ -1120,6 +1121,12 @@ def current_user(request):
                    if profile.avatar else ''),
         'capabilities': capabilities,
         'features': feature_map_for(request.user),
+        # Lets the UI say plainly that this is not the live portal.
+        'environment': {
+            'name': settings.ENVIRONMENT,
+            'is_production': settings.IS_PRODUCTION,
+            'training_mode': settings.TRAINING_MODE,
+        },
         'must_change_password': profile.must_change_password,
         'active_team': ({
             'id': active_team.id,

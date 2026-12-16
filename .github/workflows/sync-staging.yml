@@ -1,0 +1,43 @@
+# Keeps the training/staging line identical to what production runs.
+#
+# Every merge to main fast-forwards `staging`, which is what the training
+# deployment builds from. Staff therefore practise on the same code the live
+# portal serves; only the data differs (a separate database and media copy).
+#
+# `--force-with-lease` refuses to overwrite a staging commit that someone
+# pushed by hand, so a hotfix made directly on staging is never silently lost.
+name: Sync staging with main
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-staging
+  cancel-in-progress: false
+
+jobs:
+  fast-forward:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fast-forward staging to main
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin staging || true
+          if git rev-parse --verify --quiet origin/staging >/dev/null; then
+            # Only a true fast-forward: refuse if staging has unique commits.
+            if ! git merge-base --is-ancestor origin/staging HEAD; then
+              echo "::error::staging has commits not in main — merge them first; not overwriting."
+              exit 1
+            fi
+          fi
+          git push origin HEAD:staging --force-with-lease
