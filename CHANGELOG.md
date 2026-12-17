@@ -87,6 +87,20 @@ instructions live in [ECOP_Councillor_User_Manual.md](./ECOP_Councillor_User_Man
 - Production-hardening commit brought in from the `running-db64607` branch and
   merged.
 
+### 17 December — Training environment
+
+- **Separate deployment for staff practice**, not a mode inside the live portal:
+  `main → staging` fast-forward, a second Vercel project and a second Django
+  host with its own database and media (§4a of PORTAL_PLAN).
+- **Safety rails:** `ECOP_ENV` (production by default), a gateway write guard
+  that refuses complaint/service-request writes with 403 while training, and an
+  amber `TRAINING ENVIRONMENT` band on every page.
+- **`scripts/refresh-training.sh`** copies production data into training through
+  a verified scratch database, with six interlocks and a dry run by default;
+  plus anonymisation SQL and a nightly cron entry.
+- **Scoped (not built):** a CCMS staging schema so trainees can also practise
+  logging and replying to complaints (§4b of PORTAL_PLAN).
+
 ### Earlier in December
 
 - Admin ward-capability overrides; ward-bound capabilities disabled without a
