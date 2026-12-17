@@ -30,7 +30,7 @@ PARTY_ABBREVIATIONS = {
     'SOUTH AFRICAN COMMUNIST PARTY': 'SACP',
     'LABOUR PARTY OF SOUTH AFRICA': 'LP',
     'INKATHA FREEDOM PARTY': 'IFP',
-    'AFRIKA MAYIBUYE MOVEMENT': 'ATM',
+    'AFRIKA MAYIBUYE MOVEMENT': 'AMM',
 }
 
 # Words that carry no distinguishing meaning in a party name.

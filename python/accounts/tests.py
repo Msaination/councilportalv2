@@ -318,6 +318,7 @@ class PartyAbbreviationTests(TestCase):
             'ECONOMIC FREEDOM FIGHTERS': 'EFF',
             'VRYHEIDSFRONT PLUS | FREEDOM FRONT PLUS': 'VF+',
             'ACTIONSA': 'ACT',
+            'AFRIKA MAYIBUYE MOVEMENT': 'AMM',
         }
         for party, abbreviation in expected.items():
             with self.subTest(party=party):
