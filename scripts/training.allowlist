@@ -1,0 +1,5 @@
+# The ONLY database and media directory this script may overwrite.
+# A human puts this file on the training host on purpose; nothing else does.
+ALLOWED_TRAINING_DB=ecop_training
+ALLOWED_TRAINING_HOST=172.20.17.120
+ALLOWED_TRAINING_MEDIA=/srv/ecop-training/python/media

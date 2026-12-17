@@ -1,0 +1,8 @@
+# Nightly refresh — 03:30, when staff do not use the training portal.
+# Install with:  crontab -e   (on the TRAINING host)
+#
+# Use flock so a long restore can never overlap the next run.
+30 3 * * * flock -n /tmp/refresh-training.lock \
+  /srv/ecop-training/scripts/refresh-training.sh \
+    --config /srv/ecop-training/scripts/training.env --apply \
+    >> /var/log/ecop-training-refresh.log 2>&1

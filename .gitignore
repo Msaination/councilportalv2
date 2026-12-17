@@ -90,3 +90,7 @@ python/start_django.sh
 # One-off assets at the repo root (used to build the presentation/login art).
 /Welcome page.pdf
 /login.png
+
+# Training refresh credentials and per-host config (never committed).
+scripts/training.env
+scripts/*.allowlist.local
