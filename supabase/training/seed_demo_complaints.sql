@@ -6,11 +6,15 @@
 --
 --   delete from public.complaints where reference_number like 'DEMO-%';
 --
--- Three complaints per ward (1–36): one old enough to escalate (96 h), one
--- mid-life (48 h) and one fresh (5 h). The old one also carries a reply so
--- the conversation view is never empty.
 
-insert into public.complaints (
+WITH ward AS (
+    SELECT generate_series(1, 36) AS ward
+),
+n AS (
+    SELECT generate_series(1, 3) AS n FROM ward
+)
+
+INSERT INTO public.complaints (
     reference_number,
     title,
     description,
@@ -25,41 +29,44 @@ insert into public.complaints (
     received_via,
     created_at
 )
-select
-    'DEMO-W' || ward || '-' || n,
-    (array[
+SELECT
+    'DEMO-W' || w.ward || '-' || n.n,
+    array[
         'Street light not working',
         'Pothole on the main road',
         'Refuse not collected',
         'Water leak outside the school',
         'Broken storm-water drain'
-    ])[1 + ((ward + n) % 5)],
+    ][1 + ((w.ward + n.n) % 5)],
     'Practice record created for training. No real resident is involved.',
-    (array['Roads', 'Water', 'Electricity', 'Waste', 'Storm water'])[1 + ((ward + n) % 5)],
-    (array['Roads', 'Water', 'Electricity', 'Waste', 'Storm water'])[1 + ((ward + n) % 5)],
-    ward::text,
-    'Demo Street, Ward ' || ward,
-    'Training Candidate ' || ward,
+    array[
+        'Roads',
+        'Water',
+        'Electricity',
+        'Waste',
+        'Storm water'
+    ][1 + ((w.ward + n.n) % 5)],
+    w.ward,
+    'Demo Street, Ward ' || w.ward,
+    'Training Candidate ' || w.ward,
     '000 000 0000',
     'normal',
     'submitted',
     'councillor',
-    now() - (interval '96 hours' * (n = 1)::int)
-           - (interval '48 hours' * (n = 2)::int)
-           - (interval '5 hours'  * (n = 3)::int)
-from generate_series(1, 36) as ward
-cross join generate_series(1, 3) as n
-on conflict (reference_number) do nothing;
+    now() - (interval '96 hours' * 1::int) - (interval '48 hours' * 2::int) - (interval '5 hours' * 3::int)
+FROM ward w CROSS JOIN n n
 
-insert into public.report_replies (complaint_id, body, from_staff, author_name, created_at)
-select
+ON CONFLICT (reference_number) DO NOTHING;
+
+INSERT INTO public.report_replies (complaint_id, body, from_staff, author_name, created_at)
+SELECT
     c.id,
     'Training reply: we have logged the report and will attend within 48 hours.',
     true,
     'Training Staff',
     c.created_at + interval '2 hours'
-from public.complaints c
-where c.reference_number like 'DEMO-%-1'
-  and not exists (
-      select 1 from public.report_replies r where r.complaint_id = c.id
+FROM public.complaints c
+WHERE c.reference_number LIKE 'DEMO-%'
+  AND NOT EXISTS (
+      SELECT 1 FROM public.report_replies r WHERE r.complaint_id = c.id
   );
