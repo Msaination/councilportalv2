@@ -252,6 +252,35 @@ SUPABASE_SERVICE_ROLE_KEY = (
 if 'test' in sys.argv:
     SUPABASE_SERVICE_ROLE_KEY = ''
 
+# ─── Training CCMS (§4b) ────────────────────────────────────
+# Training may write to a *separate* Supabase project. Naming that project
+# explicitly is the opt-in: a training host that points at anything else —
+# including production — is refused below and blocked again at write time.
+STAGING_SUPABASE_URL = os.environ.get('STAGING_SUPABASE_URL', '').rstrip('/')
+PRODUCTION_SUPABASE_URL = os.environ.get(
+    'PRODUCTION_SUPABASE_URL', '').rstrip('/')
+_CCMS_URL = SUPABASE_URL.rstrip('/')
+
+if TRAINING_MODE:
+    from django.core.exceptions import ImproperlyConfigured
+
+    if STAGING_SUPABASE_URL and STAGING_SUPABASE_URL == PRODUCTION_SUPABASE_URL:
+        raise ImproperlyConfigured(
+            'STAGING_SUPABASE_URL must name a different project from '
+            'PRODUCTION_SUPABASE_URL.'
+        )
+    if _CCMS_URL and not STAGING_SUPABASE_URL:
+        raise ImproperlyConfigured(
+            'This host is in training mode and has a CCMS configured. Set '
+            'STAGING_SUPABASE_URL to the staging Supabase project so practice '
+            'writes cannot reach the live CCMS.'
+        )
+    if _CCMS_URL and _CCMS_URL != STAGING_SUPABASE_URL:
+        raise ImproperlyConfigured(
+            'NEXT_PUBLIC_SUPABASE_URL names a CCMS project that is not the '
+            'staging project. Training writes must never reach the live CCMS.'
+        )
+
 # NOTE: Authentik puts authorize/token/userinfo at /application/o/<action>/
 # (no app slug), while issuer-scoped endpoints (jwks, end-session) include it.
 # See the discovery document for the authoritative URLs.

@@ -1320,6 +1320,27 @@ class TrainingModeTests(APITestCase):
         with self.settings(TRAINING_MODE=False):
             self.assertIsNone(training_write_blocked())
 
+    def test_training_allows_writes_against_the_staging_ccms(self):
+        from accounts.features import training_write_blocked
+        with self.settings(
+            TRAINING_MODE=True,
+            SUPABASE_URL='https://ecop-staging.supabase.co',
+            STAGING_SUPABASE_URL='https://ecop-staging.supabase.co',
+            PRODUCTION_SUPABASE_URL='https://ecop-live.supabase.co',
+        ):
+            self.assertIsNone(training_write_blocked())
+
+    def test_training_blocks_writes_against_any_other_ccms(self):
+        from accounts.features import training_write_blocked
+        with self.settings(
+            TRAINING_MODE=True,
+            SUPABASE_URL='https://ecop-live.supabase.co',
+            STAGING_SUPABASE_URL='https://ecop-staging.supabase.co',
+            PRODUCTION_SUPABASE_URL='https://ecop-live.supabase.co',
+        ):
+            blocked = training_write_blocked()
+        self.assertEqual(blocked['status'], 403)
+
     def test_training_blocks_every_gateway_write(self):
         from accounts.features import training_write_blocked
         from complaints import client as complaints

@@ -122,12 +122,31 @@ def training_write_blocked():
     municipal CCMS and service-request systems are shared infrastructure. The
     gate lives in the gateway clients so no view, command or future feature
     can slip a practice record into the live system.
+
+    A training host may write when it points at its own staging CCMS project;
+    production, an unset project, or any other project is refused. Settings
+    refuses the same mismatch at startup (§4b), so this is the second rail.
     """
     if not getattr(settings, 'TRAINING_MODE', False):
         return None
+
+    ccms_url = getattr(settings, 'SUPABASE_URL', '').rstrip('/')
+    staging_url = getattr(settings, 'STAGING_SUPABASE_URL', '').rstrip('/')
+    production_url = getattr(
+        settings, 'PRODUCTION_SUPABASE_URL', '').rstrip('/')
+
+    writes_stay_in_training = bool(
+        ccms_url
+        and ccms_url == staging_url
+        and ccms_url != production_url
+    )
+    if writes_stay_in_training:
+        return None
+
     return {
-        'detail': 'This is a training environment. Changes are disabled here '
-                  'and will not affect the live system.',
+        'detail': 'This is a training environment. Practice writes are only '
+                  'allowed against the staging CCMS copy, which is not '
+                  'configured here.',
         'status': 403,
     }
 

@@ -8,6 +8,25 @@ instructions live in [ECOP_Councillor_User_Manual.md](./ECOP_Councillor_User_Man
 
 ## December 2026
 
+### 17 December — Training CCMS (complaint write flows)
+
+- Training mode can now practise the **complaint write flows** — log, reply
+  and escalate — against a separate Supabase project (`ecop-staging`).
+  Service requests work the same way. The live CCMS is never touched.
+- New migration
+  [`202612170001_create_staging_ccms_schema.sql`](./supabase/migrations/202612170001_create_staging_ccms_schema.sql)
+  creates `complaints`, `report_replies` and the `complaint-images` bucket for
+  the staging project; idempotent and safe on an existing CMS schema.
+- New seed script
+  [`seed_demo_complaints.sql`](./supabase/training/seed_demo_complaints.sql)
+  adds 3 demo complaints per ward (108 total), including one old enough to
+  escalate.
+- The write guard now follows the configured project rather than the mode
+  alone: training writes are allowed **only** when `SUPABASE_URL` equals
+  `STAGING_SUPABASE_URL`. A training host pointed anywhere else is refused at
+  startup (`ImproperlyConfigured`) and again with a 403 at write time.
+- Documented the setup in [PORTAL_PLAN.md](./PORTAL_PLAN.md) §4b.
+
 ### 13 December — Performance, roster and administration
 
 **Performance (stress-test response)**

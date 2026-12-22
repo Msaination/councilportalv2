@@ -784,16 +784,16 @@ database and media. There is no "training mode" toggle inside the live portal:
 two modes sharing one database is exactly the accident this design avoids.
 
 ```
-                 GitHub main ──────────────► GitHub staging   (auto fast-forward)
+                 GitHub main ──────────────► GitHub staging   (backend, auto fast-forward)
                     │                              │
-        Vercel: main branch             Vercel: staging branch
+        Vercel: main branch             Vercel: main branch
                     │                              │
         Django @ PROD host               Django @ TRAINING host
         ECOP_ENV=production              ECOP_ENV=staging
         POSTGRES: production             POSTGRES: ecop_training
         media: production                media: training copy
                     │                              │
-        CCMS / Supabase (live)           CCMS writes BLOCKED (403)
+        CCMS / Supabase (live)           CCMS: ecop-staging (§4b)
 ```
 
 ### What makes it safe
@@ -801,9 +801,9 @@ two modes sharing one database is exactly the accident this design avoids.
 | Rail | Where | Behaviour |
 |---|---|---|
 | Environment identity | `settings.ECOP_ENV` | Defaults to `production`, so a host that forgets it still serves live traffic correctly. `staging`/`training`/`development` set `TRAINING_MODE`. |
-| Gateway write guard | `accounts.features.training_write_blocked()` called inside `complaints/client.py` and `service_requests/client.py` | Every write (complaint create, reply, escalate, service-request create, message) returns **403** while `TRAINING_MODE` is on. It sits below the views, so no caller can bypass it. |
+| Gateway write guard | `accounts.features.training_write_blocked()` called inside `complaints/client.py` and `service_requests/client.py` | While `TRAINING_MODE` is on, a write is allowed **only** against the staging CCMS project (`STAGING_SUPABASE_URL`); anything else returns **403**. It sits below the views, so no caller can bypass it. |
 | Visible banner | `components/training-banner.tsx`, fed by `environment` on `/api/auth/me/` | Amber strip on every dashboard page naming the environment. |
-| Code parity | `.github/workflows/sync-staging.yml` | Every merge to `main` fast-forwards `staging`; `--force-with-lease` refuses to clobber a hand-made staging commit. |
+| Code parity | `.github/workflows/sync-staging.yml` | Every merge to `main` fast-forwards the **backend** repo's `staging` branch; `--force-with-lease` refuses to clobber a hand-made staging commit. The frontend (a submodule with its own repo) is deployed from `main`, so it needs no staging branch. |
 | Data refresh | `scripts/refresh-training.sh` | Read-only `pg_dump` of production, restored into a scratch database, verified, then swapped in. Six interlocks; dry run by default. |
 
 ### Standing it up (once)
@@ -811,8 +811,10 @@ two modes sharing one database is exactly the accident this design avoids.
 1. **Training DB + media folder** on the training host, and a `.env` whose
    `ECOP_ENV=staging` points `POSTGRES_*` at that database.
 2. `git checkout staging` → `migrate` → `createsuperuser` → start the backend.
-3. **Vercel**: a second project on the `staging` branch with
-   `NEXT_PUBLIC_API_URL` pointing at the training API.
+3. **Vercel**: a second project on the **`main` branch** (not `staging` —
+   the sync workflow only fast-forwards the *backend* repo; the frontend is a
+   submodule and its `staging` branch is stale) with `NEXT_PUBLIC_API_URL`
+   pointing at the training API.
 4. `scripts/refresh-training.sh --config …/training.env --apply`, then install
    `scripts/training.cron`.
 5. Give staff the training URL. They use the same accounts; the copy has its
@@ -826,12 +828,11 @@ two modes sharing one database is exactly the accident this design avoids.
 | Browse folders, documents, posters, meeting packs | ✅ |
 | Calendars, meetings, committees, access control | ✅ |
 | Admin tools, impersonation, ward switching | ✅ |
-| **View** complaints and service requests | ✅ (read-only) |
-| **Log / reply / escalate** a complaint | ❌ 403 — the CCMS is shared with the municipality |
-| **Create / reply to** a service request | ❌ 403 — same reason |
+| **View** complaints and service requests | ✅ |
+| **Log / reply / escalate** a complaint | ✅ against the staging CCMS (§4b); 403 until it is configured |
+| **Create / reply to** a service request | ✅ against the staging CCMS; 403 until it is configured |
 
-To let trainees practise the *write* flows as well, the CCMS needs a staging
-schema — see §4b.
+The write flows need a staging CCMS project — see §4b.
 
 ### Personal data
 
@@ -842,63 +843,71 @@ with fakes. Restrict access to the training host either way.
 
 ---
 
-## 4b. CCMS staging schema (not yet built)
+## 4b. CCMS staging schema (implemented)
 
-Scope only — nothing here is implemented. It would let trainees practise
-logging, replying to and escalating complaints without touching the
-municipality's live records.
+A separate Supabase project, `ecop-staging`, holds the CCMS tables the portal
+writes. Trainees can log, reply to and escalate complaints and create service
+requests there; none of it is visible to the municipality. This is option A
+from the original scope — the only option where a misconfiguration cannot
+reach live data.
 
-### Why not just point training at the production tables
+### How the guard decides
 
-Because it *is* the production system: a trainee "resolving" a complaint
-changes what the municipality sees. The existing write guard already refuses
-this; the staging schema is how we lift that refusal safely.
-
-### Options
-
-| Option | Effort | Isolation | Notes |
-|---|---|---|---|
-| **A. Separate Supabase project** | Low | Total | A `ecop-staging` project with the same schema. The CMS does not read it, so trainees see only what the portal writes. Best fit: the write flows are fully practised, nothing is shared. |
-| **B. Staging schema in the same project** (`training_complaints`, …) | Medium | Good | The portal's table names are constants (`complaints/client.py` `COMPLAINTS_TABLE`), so one env var selects them. Storage buckets must be separate too (`training-complaint-images`). Risk: a wrong env var points at live tables — mitigate by refusing `TRAINING_MODE` with a non-`training_`-prefixed table. |
-| **C. Local Postgres fake** | High | Total | Re-implement the Supabase REST surface. Not worth it. |
-
-Recommendation: **A** — a separate project is the only option where a
-misconfiguration cannot reach live data.
-
-### What the portal writes
-
-From `complaints/client.py` and `service_requests/client.py`:
-
-| Table | Written by | Needs |
+| Host | `SUPABASE_URL` | Result |
 |---|---|---|
-| `complaints` | create, reply, escalate | columns used in `create_complaint()`; `ward_number`, `status`, `received_via`, `caller_name` |
-| `complaint-images` (bucket) | complaint photo upload | private bucket, jpeg/png/webp, 5 MB |
-| `service_requests` | create | the DDL in `supabase/migrations/202612020001_create_service_requests.sql` |
-| `service_request_attachments` + bucket | attachment upload | 10 MB, pdf + images |
-| `service_request_messages` | reply | sender name/id, body |
-| `service_request_status_history` | status changes | status, changed_by |
+| production | production project | writes allowed (`TRAINING_MODE` off) |
+| training | the project named by `STAGING_SUPABASE_URL` | writes allowed |
+| training | unset | **403** — nothing to practise against |
+| training | any other project (including production) | **403**, and settings **refuses to start** |
 
-### Minimum work
+- [`accounts.features.training_write_blocked()`](./python/accounts/features.py)
+  is the write-time rail; it sits below the views, so no caller can bypass it.
+- [`council_portal.settings`](./python/council_portal/settings.py) raises
+  `ImproperlyConfigured` at import when a training host has a CCMS configured
+  that is not the staging project, so a bad `.env` fails at startup rather
+  than at the first trainee click.
 
-1. Create the staging Supabase project; run the existing
-   `supabase/migrations/*.sql` there.
-2. Recreate the two storage buckets (they are created by that migration for
-   service requests; `complaint-images` needs a small addition).
-3. On the training `.env`, set `NEXT_PUBLIC_SUPABASE_URL` /
-   `SUPABASE_SERVICE_ROLE_KEY` to the **staging** project.
-4. Remove `TRAINING_MODE`'s blanket 403 for the paths now pointing at staging —
-   i.e. let training write *when the Supabase URL is the staging project*.
-   Implement as: `TRAINING_MODE` + `SUPABASE_URL == STAGING_SUPABASE_URL` →
-   allow; otherwise refuse. That keeps the guard meaningful even if the env is
-   wrong.
-5. Seed a handful of fake complaints per ward so the screens are not empty.
+### One-time setup (staging project)
 
-### Acceptance
+1. Create the Supabase project (`ecop-staging`).
+2. Run the migrations in order — they are idempotent:
+   - [`supabase/migrations/202612020001_create_service_requests.sql`](./supabase/migrations/202612020001_create_service_requests.sql)
+     — service requests, messages, status history, attachments bucket.
+   - [`supabase/migrations/202612170001_create_staging_ccms_schema.sql`](./supabase/migrations/202612170001_create_staging_ccms_schema.sql)
+     — `complaints`, `report_replies`, `complaint-images` bucket.
+3. Seed demo data:
+   [`supabase/training/seed_demo_complaints.sql`](./supabase/training/seed_demo_complaints.sql)
+   inserts 3 complaints per ward (108 total). The oldest is 96 h old, so
+   escalation is testable; the rest exercise list, reply and detail views.
+4. Point the training backend at it:
 
-- A trainee can log a complaint, reply to it, escalate it, and create a
-  service request end to end, with none of it visible in the live CCMS.
-- Pointing the training `.env` at the production project is refused at startup
-  (not just at write time).
+   ```ini
+   ECOP_ENV=staging
+   NEXT_PUBLIC_SUPABASE_URL=https://<staging-ref>.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=<staging service-role key>
+   STAGING_SUPABASE_URL=https://<staging-ref>.supabase.co
+   PRODUCTION_SUPABASE_URL=https://<prod-ref>.supabase.co   # recommended
+   ```
+
+   `PRODUCTION_SUPABASE_URL` is optional but makes the startup refusal work
+   without relying on the `STAGING_SUPABASE_URL` comparison alone.
+5. Nothing changes in the frontend — the amber banner and the 403 message
+   both come from the backend.
+
+### What is still not copied
+
+Production CCMS records are **not** copied: `scripts/refresh-training.sh`
+moves the Postgres database and media only. The staging project starts with
+the demo rows and accumulates whatever trainees create. That is deliberate —
+real complaint text never leaves the municipal system.
+
+### Verified
+
+- `TrainingModeTests` cover: production allows, staging project allows, any
+  other project blocks, every gateway write (complaint create/reply/escalate,
+  service-request create) returns 403 when the staging project is absent.
+- `manage.py test complaints service_requests accounts.tests.TrainingModeTests`
+  — 52 tests green.
 
 ## 5. Docker / Ops Notes
 
