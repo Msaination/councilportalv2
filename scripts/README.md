@@ -14,6 +14,7 @@ systems.
 | `training.allowlist` | Independent declaration of the training DB and media root. |
 | `anonymise-training.sql` | Optional scrubbing applied to the restored copy. |
 | `training.cron` | Nightly 03:30 schedule with `flock`. |
+| `retention.cron` | Weekly Monday 07:00 archive-retention reminder. |
 
 ## The safety model
 

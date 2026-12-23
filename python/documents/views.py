@@ -89,6 +89,26 @@ def _visible_categories(user):
     return [c for c in cats if c.can_view(user)]
 
 
+def _files_in_subtree(category):
+    """Every file in *category* and its descendants, depth-first.
+
+    Iterative so a pathological nesting depth cannot blow the stack, and
+    the list is materialised before deletion so the caller still has the
+    payload paths to remove from disk.
+    """
+    files = []
+    stack = [category]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if node.pk in seen:
+            continue
+        seen.add(node.pk)
+        files.extend(node.files.all())
+        stack.extend(node.children.all())
+    return files
+
+
 # ─── Categories ─────────────────────────────────────────────
 
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
@@ -196,7 +216,8 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     def create(self, request):
         """Create a resource category (staff/admin only).
 
-        Body: title (required), parent slug, description, is_published.
+        Body: title (required), parent slug, description, is_published,
+        and optionally ``is_archive`` to open a manual archive folder.
         """
         title = (request.data.get('title') or '').strip()
         if not title:
@@ -232,6 +253,10 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
             owner=request.user,
             team=default_category_team(request.user, parent),
             is_published=bool(request.data.get('is_published', True)),
+            # A manual archive folder opens unsealed: documents are filed
+            # into it by hand, then it is sealed (retention starts) when the
+            # administrator says so. Meeting archives are never created here.
+            is_archive=bool(request.data.get('is_archive', False)),
         )
         serializer = CategoryTreeSerializer(category,
                                             context={'request': request})
@@ -253,6 +278,80 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
             )
         category.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'], url_path='seal')
+    def seal(self, request, slug=None):
+        """Seal a manual archive folder and start its 12-month retention.
+
+        Meeting archives seal themselves when the meeting ends; this is the
+        explicit equivalent for a folder an administrator filled by hand.
+        """
+        category = self.get_object()  # ACL-checked, 404 if not visible
+        if not category.is_archive:
+            return Response(
+                {'error': 'Only archive folders can be sealed.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if category.is_sealed:
+            return Response(
+                {'error': 'This archive is already sealed.',
+                 'retain_until': category.retain_until},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        category.seal()
+        serializer = CategoryTreeSerializer(category,
+                                            context={'request': request})
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['post'], url_path='purge')
+    def purge(self, request, slug=None):
+        """Delete an expired archive folder and everything inside it.
+
+        Permission is enforced by the parent viewset's ``get_permissions``
+        (staff/admin). Two guards protect the retention record: the folder
+        must be sealed, and its retention date must have passed. Nothing is
+        purged on a timer — an administrator makes this call explicitly.
+        """
+        category = self.get_object()  # ACL-checked, 404 if not visible
+        if not category.is_archive:
+            return Response(
+                {'error': 'Only archive folders can be purged.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not category.is_sealed:
+            return Response(
+                {'error': 'This archive is not sealed yet.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not category.is_retention_expired:
+            return Response(
+                {
+                    'error': 'Retention has not expired.',
+                    'retain_until': category.retain_until,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Payloads first, so a database failure afterwards leaves rows
+        # pointing at missing bytes (which the health report flags) rather
+        # than orphaned files nobody can find again.
+        doomed = _files_in_subtree(category)
+        for file_obj in doomed:
+            if file_obj.local_file:
+                file_obj.local_file.delete(save=False)
+
+        subfolder_count = category.children.count()
+        # The StoredFile -> Category FK is SET_NULL, so deleting the folder
+        # would leave the rows filing themselves under "root". Purge means
+        # gone: delete the file records explicitly before the folder.
+        StoredFile.objects.filter(pk__in=[f.pk for f in doomed]).delete()
+        category.delete()
+        return Response({
+            'purged': True,
+            'files_deleted': len(doomed),
+            'subfolders_deleted': subfolder_count,
+        })
 
     def partial_update(self, request, slug=None):
         """Set the gallery flag and cover photo (admin only).
@@ -324,7 +423,8 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
         permissions.IsAuthenticated, PasswordChangeRequired,
     ]
 
-    WRITE_ACTIONS = ('upload', 'replace', 'destroy', 'bulk_delete')
+    WRITE_ACTIONS = ('upload', 'replace', 'destroy', 'bulk_delete',
+                     'move_to_archive')
 
     def get_permissions(self):
         """Reads: any authenticated user. Upload/replace/remove: admin only."""
@@ -395,6 +495,62 @@ class StoredFileViewSet(viewsets.ReadOnlyModelViewSet):
             file_obj.local_file.delete(save=False)
         file_obj.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=['post'], url_path='move-to-archive')
+    def move_to_archive(self, request):
+        """File selected documents into an archive folder (staff/admin).
+
+        Body: ``{"ids": [1, 2], "category": "meeting-archive-2026"}``.
+        The destination must be an archive folder — sealing is what makes a
+        folder 'live in the archive', so an ordinary folder is rejected and
+        the caller must tick "Archive folder" when creating the target.
+        Titles and slugs are untouched: moving never breaks an existing link.
+        """
+        raw_ids = request.data.get('ids')
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return Response(
+                {'error': 'Provide a non-empty list of file ids.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            ids = {int(value) for value in raw_ids}
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'File ids must be integers.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        destination_slug = (request.data.get('category') or '').strip()
+        destination = Category.objects.filter(
+            slug=destination_slug, is_archive=True,
+        ).first()
+        if destination is None:
+            return Response(
+                {'error': 'Destination must be an archive folder.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if _in_sealed_archive(destination):
+            return Response(
+                {'error': 'That archive is sealed and accepts no new files.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        files = StoredFile.objects.filter(pk__in=ids)
+        if files.count() != len(ids):
+            return Response(
+                {'error': 'One or more files were not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if any(not f.can_view(request.user) for f in files):
+            raise Http404()
+        if any(_in_sealed_archive(f) for f in files):
+            return Response(
+                {'error': 'One or more files are sealed in another archive.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        moved = files.update(category=destination)
+        return Response({'moved': moved, 'category': destination.slug})
 
     @action(detail=False, methods=['post'], url_path='bulk-delete')
     def bulk_delete(self, request):

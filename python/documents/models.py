@@ -500,6 +500,17 @@ class Category(models.Model):
         """A sealed folder keeps its files for the retention period."""
         return bool(self.is_archive and self.archived_at)
 
+    @property
+    def is_retention_expired(self):
+        """True once the sealed folder's 12-month retention has run out.
+
+        Expiry is a review trigger, never an automatic delete: an
+        administrator decides when the archive is purged.
+        """
+        if not self.is_sealed or self.retain_until is None:
+            return False
+        return self.retain_until <= timezone.localdate()
+
     def seal(self, retain_months=12):
         """Seal the folder at meeting end and stamp the retention date."""
         from datetime import timedelta

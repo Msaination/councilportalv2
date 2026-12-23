@@ -1,0 +1,12 @@
+# Weekly archive-retention reminder — Monday 07:00.
+# Install with:  crontab -e   (on the portal host)
+#
+# Lists sealed archives whose 12-month retention has passed and emails the
+# portal administrators. It never deletes anything — an administrator
+# presses "Purge archive" in the UI when they are satisfied.
+#
+# Uses the same virtualenv the portal runs under. Adjust the paths to match
+# the host (this assumes /srv/ecop/{python,.venv}).
+0 7 * * 1 cd /srv/ecop/python && ../.venv/bin/python \
+  manage.py check_archive_retention \
+  >> /var/log/ecop-retention.log 2>&1

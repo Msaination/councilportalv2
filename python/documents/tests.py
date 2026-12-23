@@ -5,13 +5,17 @@ downloads, comments, ratings, and client share links.
 Run with: docker compose exec web python manage.py test documents
 """
 
+import os
 import shutil
 import tempfile
 from datetime import timedelta
+from io import StringIO
 
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -860,6 +864,129 @@ class UploadApiTests(PortalTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(UploadLog.objects.filter(
             file=self.public_file, action=UploadLog.Action.REPLACED).exists())
+
+
+class ArchiveLifecycleTests(PortalTestCase):
+    """Manual archives: file in by hand, seal, purge after retention."""
+
+    def make_archive(self, slug='old-pack', sealed=False, days_retained=400):
+        """A manual archive folder, optionally sealed and already expired."""
+        archive = Category.objects.create(
+            title=slug, slug=slug, is_archive=True,
+        )
+        archive.access_groups.add(self.members_group)
+        if sealed:
+            archive.archived_at = timezone.now()
+            archive.retain_until = (
+                timezone.localdate() - timedelta(days=days_retained)
+            )
+            archive.save(update_fields=['archived_at', 'retain_until'])
+        return archive
+
+    def test_move_to_archive_files_the_selected_documents(self):
+        archive = self.make_archive()
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/move-to-archive/', {
+            'ids': [self.public_file.id],
+            'category': archive.slug,
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.public_file.refresh_from_db()
+        self.assertEqual(self.public_file.category_id, archive.id)
+        # The link must survive the move.
+        self.assertEqual(self.public_file.slug, 'public-file')
+
+    def test_move_to_a_sealed_archive_is_refused(self):
+        archive = self.make_archive(sealed=True)
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/move-to-archive/', {
+            'ids': [self.public_file.id],
+            'category': archive.slug,
+        }, format='json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_move_requires_an_archive_destination(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/api/files/move-to-archive/', {
+            'ids': [self.public_file.id],
+            'category': self.public_cat.slug,
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_seal_stamps_twelve_month_retention(self):
+        archive = self.make_archive()
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(f'/api/categories/{archive.slug}/seal/')
+        self.assertEqual(response.status_code, 200)
+        archive.refresh_from_db()
+        self.assertIsNotNone(archive.archived_at)
+        self.assertEqual(
+            archive.retain_until,
+            (timezone.localdate() + timedelta(days=360)),
+        )
+
+    def test_purge_refuses_before_retention_expires(self):
+        archive = self.make_archive(sealed=True, days_retained=-1)
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(f'/api/categories/{archive.slug}/purge/')
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(Category.objects.filter(pk=archive.pk).exists())
+
+    def test_purge_deletes_expired_archive_and_payloads(self):
+        archive = self.make_archive(sealed=True)
+        self.public_file.category = archive
+        self.public_file.save(update_fields=['category'])
+        payload_path = self.public_file.local_file.path
+
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(f'/api/categories/{archive.slug}/purge/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['files_deleted'], 1)
+        self.assertFalse(Category.objects.filter(pk=archive.pk).exists())
+        self.assertFalse(StoredFile.objects.filter(
+            pk=self.public_file.pk).exists())
+        self.assertFalse(os.path.exists(payload_path))
+
+    def test_purge_requires_content_permission(self):
+        archive = self.make_archive(sealed=True)
+        self.client.force_authenticate(self.alice)
+        response = self.client.post(f'/api/categories/{archive.slug}/purge/')
+        self.assertEqual(response.status_code, 403)
+
+
+class ArchiveRetentionReminderTests(PortalTestCase):
+    """The weekly reminder lists expired archives and never deletes."""
+
+    def _expired_archive(self):
+        archive = Category.objects.create(
+            title='Expired pack', slug='expired-pack', is_archive=True,
+        )
+        archive.archived_at = timezone.now()
+        archive.retain_until = timezone.localdate() - timedelta(days=5)
+        archive.save(update_fields=['archived_at', 'retain_until'])
+        return archive
+
+    def test_dry_run_lists_expired_archives(self):
+        archive = self._expired_archive()
+        out = StringIO()
+        call_command('check_archive_retention', '--dry-run', stdout=out)
+        self.assertIn('Expired pack', out.getvalue())
+        self.assertIn(archive.slug, out.getvalue())
+        self.assertTrue(Category.objects.filter(pk=archive.pk).exists())
+
+    def test_nothing_to_send_when_no_archive_has_expired(self):
+        out = StringIO()
+        call_command('check_archive_retention', stdout=out)
+        self.assertIn('Nothing to send', out.getvalue())
+
+    def test_reminder_emails_the_given_address(self):
+        self._expired_archive()
+        out = StringIO()
+        call_command('check_archive_retention', '--to', 'clerk@example.com',
+                     stdout=out)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['clerk@example.com'])
+        self.assertIn('past retention', mail.outbox[0].subject)
 
 
 class SocialApiTests(PortalTestCase):

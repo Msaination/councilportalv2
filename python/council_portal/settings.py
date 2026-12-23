@@ -436,6 +436,10 @@ SIMPLE_JWT = {
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+DEFAULT_FROM_EMAIL = os.environ.get(
+    'DJANGO_DEFAULT_FROM_EMAIL', 'Ecop Portal <noreply@ecop.local>',
+)
+
 MAILERS = {
     'default': {
         # SMTP when a relay is configured, console otherwise so development

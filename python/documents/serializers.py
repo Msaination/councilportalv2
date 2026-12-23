@@ -69,12 +69,14 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     can_view = serializers.SerializerMethodField()
     cover_url = serializers.SerializerMethodField()
     cover_file_id = serializers.SerializerMethodField()
+    retention_expired = serializers.SerializerMethodField()
 
     class Meta:
         model = Category
         fields = ('id', 'title', 'slug', 'is_published', 'ordering',
                   'is_gallery', 'cover_url', 'cover_file_id',
                   'is_archive', 'archived_at', 'retain_until',
+                  'retention_expired',
                   'children', 'file_count', 'total_file_count', 'can_view')
 
     def _user(self):
@@ -103,6 +105,10 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
     def get_can_view(self, obj):
         user = self._user()
         return self._resolver().can_view_category(obj) if user else False
+
+    def get_retention_expired(self, obj):
+        """Sealed and past its retention date: the UI offers a purge button."""
+        return obj.is_retention_expired
 
     def get_cover_file_id(self, obj):
         """The chosen cover photo, so the UI can mark it as already set."""
