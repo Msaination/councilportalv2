@@ -344,11 +344,20 @@ class ProportionalCouncillorAccessTests(APITestCase):
             self.client.get('/api/service-requests/').status_code, 403,
         )
 
-    def test_pr_councillor_may_pick_the_ward_they_work_in(self):
+    def test_pr_seat_alone_does_not_grant_ward_switching(self):
+        """A PR seat makes switching possible, never automatic: an explicit
+        deny in Access Control must stay a deny."""
         from accounts.features import user_may_switch_wards
 
-        self.assertTrue(user_may_switch_wards(self.pr))
+        self.assertFalse(user_may_switch_wards(self.pr))
         self.assertFalse(user_may_switch_wards(make_user('plain')))
+
+    def test_pr_councillor_may_pick_the_ward_they_work_in_when_granted(self):
+        from accounts.features import user_may_switch_wards
+
+        grant(self.pr, 'switch_wards')
+        self.pr = User.objects.get(pk=self.pr.pk)
+        self.assertTrue(user_may_switch_wards(self.pr))
 
     def test_ward_councillor_stays_pinned_to_their_ward(self):
         ward_member = make_user('wardcouncillor')

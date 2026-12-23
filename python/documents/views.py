@@ -1117,6 +1117,7 @@ def current_user(request):
         'email': request.user.email,
         'groups': [g.name for g in request.user.groups.all()],
         'is_staff': request.user.is_staff,
+        'is_superuser': request.user.is_superuser,
         'avatar': (request.build_absolute_uri(profile.avatar.url)
                    if profile.avatar else ''),
         'capabilities': capabilities,

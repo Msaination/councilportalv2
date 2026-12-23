@@ -415,6 +415,21 @@ class CapabilityTests(TeamApiTestCase):
         )
         self.assertFalse(again.data['capabilities']['switch_wards'])
 
+    def test_only_superadmin_decides_ward_switching(self):
+        """An access manager runs the desk, but switching a user's ward
+        scope is a superadmin decision."""
+        manager = make_user('accessmanager')
+        grant(manager, 'manage_access')
+        self.client.force_authenticate(manager)
+
+        response = self.client.patch(
+            f'/api/access/users/{self.member.id}/', {'switch_wards': True},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(User.objects.get(pk=self.member.pk).has_perm(
+            'accounts.switch_wards'))
+
     def test_superadmin_can_control_ward_capabilities(self):
         self.client.force_authenticate(self.admin)
         capabilities = {

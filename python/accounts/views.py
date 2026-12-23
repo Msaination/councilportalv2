@@ -226,6 +226,13 @@ class UserAccessViewSet(mixins.ListModelMixin,
                 {'detail': 'Only an access manager can change capabilities.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        # Ward switching widens what a councillor can see across the
+        # municipality, so only a superadmin decides who may use it.
+        if 'switch_wards' in request.data and not request.user.is_superuser:
+            return Response(
+                {'detail': 'Only a superadmin can grant ward switching.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         target = self.get_object()
         if (target.pk == request.user.pk and
                 not request.user.is_superuser and

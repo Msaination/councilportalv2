@@ -175,14 +175,13 @@ def _is_pr_councillor(user) -> bool:
 def user_may_switch_wards(user) -> bool:
     """Whether the account may pick which ward it works in.
 
-    PR councillors have no ward of their own but still work across the
-    municipality, so they choose one instead of being pinned.
+    Access Control owns this grant. A PR seat only makes an account
+    *eligible* — it has no ward of its own to be pinned to — but it never
+    hands out the switcher by itself, so an explicit deny stays denied.
     """
     return bool(
         user and user.is_authenticated and (
-            user.is_superuser
-            or user.has_perm(SWITCH_WARDS)
-            or _is_pr_councillor(user)
+            user.is_superuser or user.has_perm(SWITCH_WARDS)
         )
     )
 
