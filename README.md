@@ -48,6 +48,18 @@ See [CHANGELOG.md](./CHANGELOG.md) for the latest changes and
 | **Client Sharing** | Time-limited, password-protected share links |
 | **Authentication** | JWT tokens (Simple JWT) with session auth fallback |
 
+## Archive Lifecycle & Weekly Reminder
+
+### Manual Archives
+A **manual archive** folder is created when you tick *Archive folder* while selecting files inside it. It stays open until you **Seal archive** — this stamps `archived_at` and starts a 12-month retention clock (`retain_until`). After sealing, ordinary members only see it once; staff/archive holders can view anytime.
+
+When the meeting pack ends, the system automatically moves documents into a per‑meeting sealed archive 24 hours later (`ARCHIVE_DELAY = timedelta(hours=24)`). You can also move selected files manually via the **Move** button on the collection page.
+
+#### Purge an expired archive
+Press **Purge archive** on the banner if the folder is sealed and its `retain_until` has passed. This deletes the folder **and every payload beneath it**. Nothing is deleted unless you confirm.
+
+---
+
 ## Tech Stack
 
 | Layer | Technology |
